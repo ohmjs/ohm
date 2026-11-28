@@ -1,9 +1,7 @@
 import fc from 'fast-check';
 
-import {HeightAnalysis, TargetHeights} from './analysis.ts';
-import type {Target} from './analysis.ts';
+import {HeightAnalysis} from './analysis.ts';
 import {boundedFilter, lazy, preferShrinkingTo} from './combinators.ts';
-import {Coverage, enumerateTargets} from './coverage.ts';
 import {
   applyKey,
   caseInsensitiveString,
@@ -12,7 +10,7 @@ import {
   kindOf,
 } from './pexprs.ts';
 import type {GrammarLike, PExpr} from './pexprs.ts';
-import {HoistingArbitrary, Mark, concat, render} from './tree.ts';
+import {HoistingArbitrary, concat, render} from './tree.ts';
 import type {Frag} from './tree.ts';
 
 export interface GrammarArbitraryOptions {
@@ -48,30 +46,6 @@ export interface GrammarArbitraryOptions {
    * string that the grammar rejects), so this guarantees validity.
    */
   validOnly?: boolean;
-
-  /**
-   * Coverage-guided generation. If true, about half of the inputs are
-   * *targeted*: each one is generated to exercise a specific alternative of a
-   * specific choice in the grammar (picked uniformly from all reachable
-   * alternatives), with the rest of the derivation generated normally. This
-   * reaches rarely-used parts of the grammar much more reliably than purely
-   * random generation. Default: false.
-   */
-  targeted?: boolean;
-
-  /** Records which alternatives the generated inputs exercise. See `Coverage`. */
-  coverage?: Coverage;
-
-  /**
-   * Boundary-biased generation. If true, generation also produces inputs
-   * near lexical boundaries, where hand-written parsers often go wrong:
-   * - tokens with no whitespace between them (`a+1`, rather than `a + 1`)
-   * - tokens that start with something their rule excludes via negative
-   *   lookahead, e.g. identifiers like `iffy` or `in2` when the grammar has
-   *   `ident = ~keyword ...`, and prefixes of excluded words (`i`, `fo`).
-   * Default: false.
-   */
-  boundary?: boolean;
 }
 
 const DEFAULT_EXTRA_DEPTH = 8;
@@ -83,14 +57,7 @@ interface Ctx {
   r: number;
   /** Whether we're in a syntactic context (i.e., spaces are implicitly skipped). */
   syn: boolean;
-  /**
-   * In targeted mode: the derivation generated for the current expression
-   * must include the target alternative.
-   */
-  t?: TargetHeights;
 }
-
-const free = (ctx: Ctx): Ctx => (ctx.t ? {r: ctx.r, syn: ctx.syn} : ctx);
 
 const concatAll = (frags: Frag[]) => concat(frags);
 const text = (s: string): Frag => (s === '' ? [] : [s]);
@@ -125,40 +92,12 @@ export class GrammarGenerator {
   private _spaces: fc.Arbitrary<string> | undefined;
   private _anyChar: fc.Arbitrary<string> | undefined;
   private unicodeTables = new Map<string, number[]>();
-  private boundary: boolean;
-  private forbidden = new Map<string, string[]>();
-
-  /** The coverage targets reachable from the start rule, if needed (see `targets`). */
-  private _targets: Target[] | undefined;
-  /** For each choice (Alt) with targets, the id of the target for its first alternative. */
-  private firstTargetId = new Map<PExpr, number>();
-  private marks: Mark[] = [];
 
   constructor(grammar: GrammarLike, opts: GrammarArbitraryOptions = {}) {
     this.grammar = grammar;
     this.overrides = opts.overrides ?? {};
     this.analysis = new HeightAnalysis(grammar, Object.keys(this.overrides));
     this.maxIterations = opts.maxIterations ?? DEFAULT_MAX_ITERATIONS;
-    this.boundary = !!opts.boundary;
-    if (opts.targeted || opts.coverage) {
-      const startRule = opts.startRule ?? grammar.defaultStartRule;
-      if (startRule) this.initTargets(startRule);
-    }
-  }
-
-  /** The coverage targets (only available with `targeted` or `coverage`). */
-  get targets(): Target[] {
-    if (!this._targets) throw new Error('Targets were not computed');
-    return this._targets;
-  }
-
-  private initTargets(startRule: string) {
-    const targets = enumerateTargets(this.grammar, this.analysis, this.makeApply(startRule));
-    for (const t of targets) {
-      if (t.index === 0) this.firstTargetId.set(t.alt, t.id);
-      this.marks.push(new Mark(t.id));
-    }
-    this._targets = targets;
   }
 
   /**
@@ -171,39 +110,10 @@ export class GrammarGenerator {
     if (!Number.isFinite(h)) {
       throw new Error(`Rule '${ruleName}' has no finite derivation`);
     }
-    return this.startArb(
-      ruleName,
-      this.arb(app, {r: h + extraDepth, syn: isSyntactic(ruleName)}, true)
-    );
-  }
-
-  private startArb(ruleName: string, body: fc.Arbitrary<Frag>): fc.Arbitrary<Frag> {
-    // Ohm skips trailing spaces after a syntactic start rule.
-    if (!isSyntactic(ruleName)) return body;
-    return fc.tuple(body, this.spaces()).map(([b, s]) => concat([b, text(s)]));
-  }
-
-  /**
-   * An arbitrary that picks a target alternative uniformly at random, and
-   * generates a derivation of `ruleName` that includes it.
-   */
-  targetedArbitrary(ruleName: string, extraDepth = DEFAULT_EXTRA_DEPTH): fc.Arbitrary<Frag> {
-    if (!this._targets) this.initTargets(ruleName);
-    const app = this.makeApply(ruleName);
-    const minHeight = this.analysis.height(app, true);
-    const untargeted = this.ruleArbitrary(ruleName, extraDepth);
     const syn = isSyntactic(ruleName);
-    const arbs = this.targets.map(target =>
-      lazy(() => {
-        const heights = new TargetHeights(this.analysis, target);
-        const h = heights.height(app, true);
-        // Unreachable, e.g. only via an overridden rule. Fall back to normal generation.
-        if (!Number.isFinite(h)) return untargeted;
-        const r = Math.max(minHeight + extraDepth, h);
-        return this.startArb(ruleName, this.arb(app, {r, syn, t: heights}, true));
-      })
-    );
-    return arbs.length === 0 ? untargeted : fc.oneof(...arbs);
+    const body = this.arb(app, {r: h + extraDepth, syn}, true);
+    // Ohm skips trailing spaces after a syntactic start rule.
+    return syn ? fc.tuple(body, this.spaces()).map(([b, s]) => concat([b, text(s)])) : body;
   }
 
   private makeApply(ruleName: string): PExpr {
@@ -221,7 +131,6 @@ export class GrammarGenerator {
   // `unit` means that `expr` is an entire alternative or rule body; see HeightAnalysis.
   private arb(expr: PExpr, ctx: Ctx, unit = false): fc.Arbitrary<Frag> {
     const kind = kindOf(expr);
-    if (ctx.t) return this.targetedArb(expr, kind, ctx, unit);
     switch (kind) {
       case 'any':
         return this.token(this.anyChar(), ctx);
@@ -266,46 +175,6 @@ export class GrammarGenerator {
     }
   }
 
-  // In targeted mode, only expressions that can contain the target are ever
-  // generated (the others have infinite target height).
-  private targetedArb(expr: PExpr, kind: string, ctx: Ctx, unit: boolean): fc.Arbitrary<Frag> {
-    switch (kind) {
-      case 'Lex':
-        return this.arb(expr.expr, {...ctx, syn: false});
-      case 'Alt':
-        return this.alt(expr, ctx, unit);
-      case 'Seq': {
-        const fs = expr.factors;
-        if (fs.length === 1) return this.arb(fs[0], ctx, unit);
-        const options: fc.Arbitrary<Frag>[] = fs
-          .map((_: PExpr, j: number) => j)
-          .filter((j: number) => ctx.t!.seqHeightVia(fs, j) <= ctx.r)
-          .map((j: number) => this.seq(fs, ctx, j));
-        if (options.length === 1) return options[0];
-        return fc.oneof(...options);
-      }
-      case 'Star':
-      case 'Plus':
-      case 'Opt': {
-        const targeted = this.arb(expr.expr, ctx);
-        if (kind === 'Opt') return targeted;
-        const others = fc
-          .array(this.arb(expr.expr, free(ctx)), {
-            maxLength: Math.floor((this.maxIterations - 1) / 2),
-            depthIdentifier: this.depthIdentifier,
-          })
-          .map(concatAll);
-        return fc.tuple(others, targeted, others).map(concatAll);
-      }
-      case 'Apply': {
-        const calleeInsertsSpaces = isSyntactic(expr.ruleName);
-        const arb = this.apply(expr, unit ? ctx.r : ctx.r - 1, ctx.t);
-        return calleeInsertsSpaces ? arb : this.withSpaces(arb, ctx);
-      }
-    }
-    throw new Error(`Internal error: can't target via ${expr}`);
-  }
-
   private token(arb: fc.Arbitrary<string>, ctx: Ctx): fc.Arbitrary<Frag> {
     return this.withSpaces(arb.map(text), ctx);
   }
@@ -316,20 +185,17 @@ export class GrammarGenerator {
   }
 
   /** Returns an arbitrary for an application of `app`, with budget `r`. */
-  private apply(app: PExpr, r: number, t?: TargetHeights): fc.Arbitrary<Frag> {
+  private apply(app: PExpr, r: number): fc.Arbitrary<Frag> {
     const key = applyKey(app);
-    const memoKey = t ? `${key}@${r}#${t.target.id}` : `${key}@${r}`;
+    const memoKey = `${key}@${r}`;
     let ans = this.memo.get(memoKey);
     if (!ans) {
       this.apps.set(key, app);
       const override = this.overrides[app.ruleName];
       const syn = isSyntactic(app.ruleName);
-      let body: fc.Arbitrary<Frag> = override
+      const body: fc.Arbitrary<Frag> = override
         ? override.map(text)
-        : lazy(() => this.arb(this.analysis.bodyOf(app), {r, syn, t}, true));
-      if (this.boundary && !syn && !override && !t) {
-        body = this.withBoundaryCases(app, body);
-      }
+        : lazy(() => this.arb(this.analysis.bodyOf(app), {r, syn}, true));
       ans = new HoistingArbitrary(key, body, this.canReplace);
       this.memo.set(memoKey, ans);
     }
@@ -343,23 +209,8 @@ export class GrammarGenerator {
   };
 
   private alt(expr: PExpr, ctx: Ctx, unit: boolean): fc.Arbitrary<Frag> {
-    const firstId = this.firstTargetId.get(expr);
-    const mark = (i: number, arb: fc.Arbitrary<Frag>) => {
-      if (firstId === undefined) return arb;
-      const m = this.marks[firstId + i];
-      return arb.map(f => [m, ...f]);
-    };
-
-    // Targeted mode, and this is the target: generate the chosen alternative.
-    if (ctx.t && ctx.t.target.alt === expr) {
-      const i = ctx.t.target.index;
-      return mark(i, this.arb(expr.terms[i], free(ctx), unit));
-    }
-
-    const heightOf = (term: PExpr) =>
-      ctx.t ? ctx.t.height(term, unit) : this.analysis.height(term, unit);
     const candidates: {i: number; h: number}[] = expr.terms
-      .map((term: PExpr, i: number) => ({i, h: heightOf(term)}))
+      .map((term: PExpr, i: number) => ({i, h: this.analysis.height(term, unit)}))
       .filter(({h}: {h: number}) => h <= ctx.r);
     if (candidates.length === 0) {
       throw new Error(`Internal error: no viable alternative in ${expr} (budget ${ctx.r})`);
@@ -367,7 +218,7 @@ export class GrammarGenerator {
     // Stable sort: simplest alternatives first, so that fast-check biases toward
     // them as depth grows, and shrinks toward them.
     candidates.sort((a, b) => a.h - b.h);
-    const arbs = candidates.map(({i}) => mark(i, this.arb(expr.terms[i], ctx, unit)));
+    const arbs = candidates.map(({i}) => this.arb(expr.terms[i], ctx, unit));
     if (arbs.length === 1) return arbs[0];
     return fc.oneof({withCrossShrink: true, depthIdentifier: this.depthIdentifier}, ...arbs);
   }
@@ -387,10 +238,8 @@ export class GrammarGenerator {
       .map(concatAll);
   }
 
-  // In targeted mode, `targetIndex` is the factor that must contain the target.
-  private seq(factors: PExpr[], ctx: Ctx, targetIndex = -1): fc.Arbitrary<Frag> {
-    const parts = factors.map((f, i) => this.arb(f, i === targetIndex ? ctx : free(ctx)));
-    return fc.tuple(...parts).map(concatAll);
+  private seq(factors: PExpr[], ctx: Ctx): fc.Arbitrary<Frag> {
+    return fc.tuple(...factors.map(f => this.arb(f, ctx))).map(concatAll);
   }
 
   /** What to insert before each token in a syntactic context. */
@@ -409,87 +258,15 @@ export class GrammarGenerator {
         this.arb(app, {r: this.analysis.height(app, true) + 3, syn: false}, true).map(render)
       );
     }
-    // Usually a single space; sometimes something fancier. Not empty (unless
-    // boundary-biased) since that often glues tokens together, making the
-    // input invalid. But shrinking always tries the empty string first, so
-    // minimal counterexamples are compact.
+    // Usually a single space; sometimes something fancier. Never empty during
+    // generation (that would often glue tokens together), but shrinking tries
+    // the empty string first, so minimal counterexamples are compact.
     const arb = fc.oneof(
       {withCrossShrink: true},
       {arbitrary: fc.constant(' '), weight: 8},
-      {arbitrary: fancy, weight: 1},
-      {arbitrary: fc.constant(''), weight: this.boundary ? 3 : 0}
+      {arbitrary: fancy, weight: 1}
     );
     return (this._spaces = preferShrinkingTo(arb, ''));
-  }
-
-  /**
-   * For a lexical rule that excludes certain words via negative lookahead
-   * (e.g., `ident = ~keyword letter alnum*`), sometimes generate tokens that
-   * are right on the boundary: an excluded word followed by a valid token
-   * (`iffy`), or a proper prefix of an excluded word (`whil`).
-   */
-  private withBoundaryCases(app: PExpr, body: fc.Arbitrary<Frag>): fc.Arbitrary<Frag> {
-    const words = this.forbiddenLiterals(app);
-    if (words.length === 0) return body;
-    const prefixes = [
-      ...new Set(words.flatMap(w => [...w].map((_, k) => w.slice(0, k)).slice(1))),
-    ];
-    const cases: fc.Arbitrary<string>[] = [
-      fc.tuple(fc.constantFrom(...words), body).map(([w, f]) => w + render(f)),
-    ];
-    if (prefixes.length > 0) cases.push(fc.constantFrom(...prefixes));
-    return fc.oneof(
-      {withCrossShrink: true},
-      {arbitrary: body, weight: 3},
-      {arbitrary: fc.oneof(...cases).map(text), weight: 1}
-    );
-  }
-
-  /** Literal strings that appear inside negative lookaheads in the body of `app`. */
-  private forbiddenLiterals(app: PExpr): string[] {
-    const key = applyKey(app);
-    let ans = this.forbidden.get(key);
-    if (ans) return ans;
-    const words = new Set<string>();
-    const seenApps = new Set<string>();
-    const collect = (e: PExpr, inNot: boolean) => {
-      switch (kindOf(e)) {
-        case 'Terminal':
-          if (inNot && typeof e.obj === 'string' && e.obj.length > 0) words.add(e.obj);
-          break;
-        case 'Alt':
-          for (const t of e.terms) collect(t, inNot);
-          break;
-        case 'Seq':
-          for (const f of e.factors) collect(f, inNot);
-          break;
-        case 'Not':
-          collect(e.expr, true);
-          break;
-        case 'Lookahead':
-          if (inNot) collect(e.expr, inNot);
-          break;
-        case 'Star':
-        case 'Plus':
-        case 'Opt':
-        case 'Lex':
-          collect(e.expr, inNot);
-          break;
-        case 'Apply': {
-          if (!inNot) break;
-          const k = applyKey(e);
-          if (seenApps.has(k) || this.overrides[e.ruleName]) break;
-          seenApps.add(k);
-          collect(this.analysis.bodyOf(e), true);
-          break;
-        }
-      }
-    };
-    collect(this.analysis.bodyOf(app), false);
-    // Only "words": short separators like `"` or `\` are rarely interesting here.
-    ans = [...words].filter(w => /^[\p{L}\p{N}_$]{2,}$/u.test(w)).sort();
-    this.forbidden.set(key, ans);
-    return ans;
   }
 
   private anyChar(): fc.Arbitrary<string> {
@@ -562,23 +339,9 @@ export function grammarArbitrary(
   if (!startRule) {
     throw new Error('Grammar has no default start rule; please specify `startRule`');
   }
-  const gen = new GrammarGenerator(grammar, {...opts, startRule});
-  let arb = gen.ruleArbitrary(startRule, opts.extraDepth);
-  if (opts.targeted) {
-    arb = fc.oneof(
-      {withCrossShrink: true},
-      arb,
-      gen.targetedArbitrary(startRule, opts.extraDepth)
-    );
-  }
-  const coverage = opts.coverage;
-  coverage?.attach(gen.targets);
-  const finish = (frag: Frag) => {
-    coverage?.record(frag);
-    return render(frag);
-  };
-
-  if (opts.validOnly === false) return arb.map(finish);
+  const gen = new GrammarGenerator(grammar, opts);
+  const arb = gen.ruleArbitrary(startRule, opts.extraDepth);
+  if (opts.validOnly === false) return arb.map(render);
   const pred = makeMatchPredicate(grammar, startRule);
   const valid = boundedFilter(
     arb,
@@ -591,5 +354,5 @@ export function grammarArbitrary(
       );
     }
   );
-  return valid.map(finish);
+  return valid.map(render);
 }

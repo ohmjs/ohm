@@ -6,6 +6,3 @@ export {referenceParser, formatTree, treesEqual} from './src/canonicalTree.ts';
 export type {Tree} from './src/canonicalTree.ts';
 export {conformanceInputs, conformanceProperty} from './src/conformance.ts';
 export type {ConformanceOptions} from './src/conformance.ts';
-export {Coverage} from './src/coverage.ts';
-export type {CoverageSummary} from './src/coverage.ts';
-export type {Target} from './src/analysis.ts';

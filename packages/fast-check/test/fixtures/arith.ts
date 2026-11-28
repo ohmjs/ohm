@@ -47,8 +47,6 @@ export interface Bugs {
   noLeadingZeros?: boolean;
   /** Forget to check that the entire input was consumed. */
   ignoreTrailingInput?: boolean;
-  /** Reject identifiers that merely *start* with a keyword, like `letter`. */
-  keywordPrefix?: boolean;
   /** Parse `-a * b` as `-(a * b)`. Accepts exactly the right inputs! */
   negBindsLoosely?: boolean;
 }
@@ -90,7 +88,6 @@ export function fastParse(input: string, bugs: Bugs = {}): Tree | null {
 
   const keywordAt = (kw: string): boolean => {
     if (!input.startsWith(kw, pos)) return false;
-    if (bugs.keywordPrefix) return true;
     const next = pos + kw.length;
     return next >= input.length || !isAlnum(String.fromCodePoint(input.codePointAt(next)!));
   };

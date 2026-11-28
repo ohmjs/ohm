@@ -13,20 +13,14 @@ export interface ConformanceOptions extends GrammarArbitraryOptions, NearMissOpt
   nearMisses?: boolean;
 }
 
-/**
- * Inputs for conformance testing: valid inputs (coverage-guided and
- * boundary-biased by default), mixed with near misses.
- */
+/** Inputs for conformance testing: valid inputs, mixed with near misses. */
 export function conformanceInputs(
   grammar: GrammarLike,
   opts: ConformanceOptions = {}
 ): fc.Arbitrary<string> {
-  const genOpts = {targeted: true, boundary: true, ...opts};
-  const valid = grammarArbitrary(grammar, genOpts);
+  const valid = grammarArbitrary(grammar, opts);
   if (opts.nearMisses === false) return valid;
-  // Coverage is only recorded for the valid inputs.
-  const nearMisses = nearMissArbitrary(grammar, {...genOpts, coverage: undefined});
-  return fc.oneof(valid, nearMisses);
+  return fc.oneof(valid, nearMissArbitrary(grammar, opts));
 }
 
 /**

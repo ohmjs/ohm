@@ -36,13 +36,12 @@ a hand-written parser.
 
 A fast-check property that checks `parse` against the grammar on a mix of:
 
-- valid inputs, coverage-guided and boundary-biased (see below), and
+- valid inputs, and
 - near misses: valid inputs with a few mutations, which are mostly invalid.
 
 `parse` must return the canonical tree (see `referenceParser`), or `null` if
-the input is invalid. It takes the options of `grammarArbitrary`,
-`nearMissArbitrary` and `referenceParser`, plus `nearMisses: false` to
-generate only valid inputs.
+the input is invalid. It takes the options of `grammarArbitrary` and
+`nearMissArbitrary`, plus `nearMisses: false` to generate only valid inputs.
 
 ### `referenceParser(grammar, options?)`
 
@@ -71,34 +70,12 @@ Returns an `fc.Arbitrary<string>` of strings in the grammar's language.
   controls what goes between tokens in syntactic rules.
 - `validOnly` (default `true`): check each string against the grammar and
   discard non-matches.
-- `targeted` (default `false`): coverage-guided generation. Half the inputs
-  are each built to exercise one specific alternative, picked uniformly from
-  all alternatives reachable from the start rule.
-- `boundary` (default `false`): boundary-biased generation. Sometimes glues
-  tokens together with no whitespace (`a+1`). For lexical rules with negative
-  lookahead (`ident = ~keyword ...`), it also generates tokens that start
-  with an excluded word (`letter`, `in2`) or are a prefix of one (`le`).
-- `coverage`: a `Coverage` object to record which alternatives were exercised.
 
 ### `nearMissArbitrary(grammar, options?)`
 
 Valid inputs with 1–2 grammar-aware mutations: deleting characters, or
 inserting or replacing characters using the grammar's own terminals
 (`extraAlphabet` adds more).
-
-### `Coverage`
-
-```ts
-const coverage = new Coverage();
-fc.assert(fc.property(grammarArbitrary(g, {targeted: true, coverage}), ...));
-console.log(coverage.format());
-// Covered 363/364 alternatives (99.7%)
-//   not covered: RelationalExpression<noIn> → RelationalExpression_inExp
-```
-
-An alternative that's never covered, even with targeted generation, is often
-**dead**: PEG ordered choice means it can never match (e.g. `"a" | "ab"`).
-Built-in rules are excluded by default (`summary({includeBuiltIns: true})`).
 
 ## How it works
 
@@ -115,12 +92,6 @@ _Unit productions_ (an alternative that is a single rule application, like
 Long precedence chains like ES5's therefore don't eat the budget before
 reaching interesting structure. Alternatives are ordered simplest-first, and
 fast-check's depth bias steers toward them as nesting grows.
-
-**Targeted generation.** For each target (an alternative of a choice), a
-second fixpoint analysis computes the min height of a derivation *that includes
-the target*. Generation then follows a feasible path to the target, choosing
-randomly among the options that can reach it, and generates everything off
-that path normally.
 
 **Lookahead.** Lookaheads (`~e`, `&e`) don't consume input, so generation
 ignores them and leaves them to the final validity check. That's rarely an
@@ -143,15 +114,6 @@ at the level of the grammar:
 Every shrink candidate goes through the same validity check, so shrinking only
 produces valid inputs.
 
-## Case study: the ES5 grammar
-
-`scripts/es5-vs-acorn.ts` fuzzes `examples/ecmascript/src/es5.ohm` against
-acorn (in ES5 mode). It ignores early errors, which a context-free grammar
-isn't expected to catch. It found the bugs fixed in ohmjs/ohm#626. (Some of
-those were missing characters in the grammar's Unicode character classes,
-which random generation can't find, since it only generates characters the
-grammar mentions. Those were found by an exhaustive check over every code point.)
-
 ## Known limitations
 
 - **Lookahead and other PEG-specific mismatches** between a derivation and
@@ -161,5 +123,3 @@ grammar mentions. Those were found by an exhaustive check over every code point.
 - `referenceParser` needs a v17 grammar (`ohm-js-legacy`). Generation should
   also work with v18 grammars from `@ohm-js/compiler/compat`, since they have
   the same `rules` structure, but that's untested.
-- Coverage is measured on generated derivations (what the generator intended),
-  which occasionally differs from how the grammar actually parses the input.
