@@ -1,3 +1,6 @@
+/* global process */
+/* eslint-disable no-console */
+
 // Prints the BMP code points matching a regular expression as Ohm ranges.
 // Used to generate the Unicode character classes in es5.ohm, e.g.:
 //

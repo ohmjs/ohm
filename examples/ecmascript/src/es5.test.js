@@ -72,14 +72,14 @@ test('es5 - regressions', t => {
   // Unicode whitespace (Zs). U+200B is not whitespace (it's Cf since Unicode 4.0.1).
   const ch = cp => String.fromCodePoint(cp);
   for (const cp of [0x1680, 0x202f, 0x205f, 0x3000]) {
-    t.true(accepts(`var${ch(cp)}x;`), cp.toString(16));
+    t.true(accepts(`var${ch(cp)}x;`), `U+${cp.toString(16)}`);
   }
   t.false(accepts(`var${ch(0x200b)}x;`));
 
   // Identifier parts: spacing combining marks (Mc), digits (Nd), connector
   // punctuation (Pc), and letter numbers (Nl).
   for (const cp of [0x0903, 0x0bbe, 0x1040, 0x17e0, 0x2054, 0x16ee]) {
-    t.true(accepts(`var a${ch(cp)};`), cp.toString(16));
+    t.true(accepts(`var a${ch(cp)};`), `U+${cp.toString(16)}`);
   }
   t.true(accepts(`var ${ch(0x16ee)};`), 'Nl as identifier start');
 });
