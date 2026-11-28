@@ -46,7 +46,7 @@ test('coverage: report', () => {
   assert.ok(cov.hitCount(t) > 0);
 
   // Alternatives of built-in rules are excluded by default.
-  const withBuiltIns = coverageOf(arith, {}, 10).summary({includeBuiltIns: true});
+  const withBuiltIns = coverageOf(arith, {}, 10).summary({includeAll: true});
   assert.ok(withBuiltIns.uncovered.some(t => t.builtIn));
 });
 

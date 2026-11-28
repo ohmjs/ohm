@@ -1,5 +1,7 @@
-// Differential fuzzing: the Ohm ES5 grammar vs. acorn (in ES5 mode).
+// Differential testing: the Ohm ES5 grammar vs. acorn (in ES5 mode).
 // Every disagreement is either a bug in the grammar, or in acorn.
+//
+// First checks the grammar's covering suite (deterministic), then fuzzes.
 //
 // Usage: node scripts/es5-vs-acorn.ts [numSeeds]
 
@@ -11,7 +13,7 @@ import * as acorn from 'acorn';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
-import {conformanceInputs} from '../index.ts';
+import {conformanceInputs, coveringSuite} from '../index.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(
@@ -53,6 +55,13 @@ const isEarlyError = (s: string) => {
 // Like JSON.stringify, but also escapes invisible characters.
 const show = (s: string) =>
   JSON.stringify(s).replace(/[^\x21-\x7e]/gu, c => `\\u{${c.codePointAt(0)!.toString(16)}}`);
+
+const suite = coveringSuite(es5 as any).examples;
+const suiteFailures = suite.filter(
+  s => !ohmAccepts(s) || (!acornAccepts(s) && !isEarlyError(s))
+);
+console.log(`Covering suite: ${suite.length} examples, ${suiteFailures.length} disagreements`);
+for (const s of suiteFailures) console.log(`  ${show(s)}  (acorn: ${acornError(s)})`);
 
 const inputs = conformanceInputs(es5 as any, {maxIterations: 3});
 const numSeeds = Number(process.argv[2] ?? 10);

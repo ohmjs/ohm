@@ -38,6 +38,11 @@ export function isBuiltInRule(grammar: GrammarLike, ruleName: string): boolean {
   return false;
 }
 
+/** Alternatives that are rarely interesting: in built-in rules, or character ranges. */
+export function isMinor(t: Target): boolean {
+  return t.builtIn || t.characterRange;
+}
+
 const MAX_LABEL = 40;
 function label(expr: PExpr): string {
   const s = kindOf(expr) === 'Apply' ? expr.ruleName : expr.toString();
@@ -67,6 +72,7 @@ export function enumerateTargets(
               rule: ruleKey,
               alternative: label(t),
               builtIn: isBuiltInRule(grammar, ruleName),
+              characterRange: kindOf(t) === 'Range',
               alt: expr,
               index,
             });
@@ -136,13 +142,17 @@ export class Coverage {
     return this.hits[target.id];
   }
 
-  summary({includeBuiltIns = false} = {}): CoverageSummary {
-    const ts = this._targets.filter(t => includeBuiltIns || !t.builtIn);
+  /**
+   * By default, alternatives in built-in rules and character ranges are
+   * left out (see `isMinor`); pass `includeAll: true` to include them.
+   */
+  summary({includeAll = false} = {}): CoverageSummary {
+    const ts = this._targets.filter(t => includeAll || !isMinor(t));
     const uncovered = ts.filter(t => this.hits[t.id] === 0);
     return {total: ts.length, covered: ts.length - uncovered.length, uncovered};
   }
 
-  format(opts: {includeBuiltIns?: boolean} = {}): string {
+  format(opts: {includeAll?: boolean} = {}): string {
     const {total, covered, uncovered} = this.summary(opts);
     const pct = total === 0 ? 100 : (100 * covered) / total;
     const lines = [`Covered ${covered}/${total} alternatives (${pct.toFixed(1)}%)`];

@@ -94,3 +94,16 @@ export function isBuiltInSpace(grammar: GrammarLike): boolean {
     space.body.to === ' '
   );
 }
+
+/** Returns an application of the (non-parameterized) rule `ruleName`. */
+export function makeApply(grammar: GrammarLike, ruleName: string): PExpr {
+  const info = grammar.rules[ruleName];
+  if (!info) throw new Error(`No rule named '${ruleName}'`);
+  if (info.formals.length > 0) {
+    throw new Error(`Can't generate from parameterized rule '${ruleName}'`);
+  }
+  // Borrow the Apply constructor from the built-in rules (`spaces` = Star(Apply('space'))),
+  // so that we use the same copy of ohm-js as the grammar.
+  const Apply = grammar.rules.spaces.body.expr.constructor;
+  return new Apply(ruleName);
+}

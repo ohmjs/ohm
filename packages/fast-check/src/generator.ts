@@ -10,6 +10,7 @@ import {
   isBuiltInSpace,
   isSyntactic,
   kindOf,
+  makeApply,
 } from './pexprs.ts';
 import type {GrammarLike, PExpr} from './pexprs.ts';
 import {HoistingArbitrary, Mark, concat, render} from './tree.ts';
@@ -189,33 +190,38 @@ export class GrammarGenerator {
    */
   targetedArbitrary(ruleName: string, extraDepth = DEFAULT_EXTRA_DEPTH): fc.Arbitrary<Frag> {
     if (!this._targets) this.initTargets(ruleName);
-    const app = this.makeApply(ruleName);
-    const minHeight = this.analysis.height(app, true);
     const untargeted = this.ruleArbitrary(ruleName, extraDepth);
-    const syn = isSyntactic(ruleName);
     const arbs = this.targets.map(target =>
-      lazy(() => {
-        const heights = new TargetHeights(this.analysis, target);
-        const h = heights.height(app, true);
-        // Unreachable, e.g. only via an overridden rule. Fall back to normal generation.
-        if (!Number.isFinite(h)) return untargeted;
-        const r = Math.max(minHeight + extraDepth, h);
-        return this.startArb(ruleName, this.arb(app, {r, syn, t: heights}, true));
-      })
+      // If the target is unreachable (e.g. only via an overridden rule), fall
+      // back to normal generation.
+      lazy(() => this.targetArbitrary(ruleName, target, extraDepth) ?? untargeted)
     );
     return arbs.length === 0 ? untargeted : fc.oneof(...arbs);
   }
 
+  /**
+   * An arbitrary producing derivations of `ruleName` that include `target`,
+   * or undefined if there are none. With `extraDepth` 0, the derivations are
+   * as shallow as possible.
+   */
+  targetArbitrary(
+    ruleName: string,
+    target: Target,
+    extraDepth = DEFAULT_EXTRA_DEPTH
+  ): fc.Arbitrary<Frag> | undefined {
+    const app = this.makeApply(ruleName);
+    const heights = new TargetHeights(this.analysis, target);
+    const h = heights.height(app, true);
+    if (!Number.isFinite(h)) return undefined;
+    const r = Math.max(this.analysis.height(app, true) + extraDepth, h);
+    return this.startArb(
+      ruleName,
+      this.arb(app, {r, syn: isSyntactic(ruleName), t: heights}, true)
+    );
+  }
+
   private makeApply(ruleName: string): PExpr {
-    const info = this.grammar.rules[ruleName];
-    if (!info) throw new Error(`No rule named '${ruleName}'`);
-    if (info.formals.length > 0) {
-      throw new Error(`Can't generate from parameterized rule '${ruleName}'`);
-    }
-    // Find the Apply constructor via any Apply node in the grammar. Simplest:
-    // borrow from the built-in rules (`spaces` = Star(Apply('space'))).
-    const Apply = this.grammar.rules.spaces.body.expr.constructor;
-    return new Apply(ruleName);
+    return makeApply(this.grammar, ruleName);
   }
 
   // `unit` means that `expr` is an entire alternative or rule body; see HeightAnalysis.

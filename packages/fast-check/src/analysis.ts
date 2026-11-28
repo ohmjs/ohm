@@ -167,6 +167,12 @@ export interface Target {
   readonly alternative: string;
   /** True if the rule is one of Ohm's built-in rules (e.g. `alnum`, `ListOf`). */
   readonly builtIn: boolean;
+  /**
+   * True if the alternative is a character range (e.g. `"a".."z"`). Grammars
+   * often have many of these (e.g. for Unicode character classes), and
+   * they're rarely interesting coverage targets.
+   */
+  readonly characterRange: boolean;
   /** The choice expression (an Alt) and the index of the alternative. */
   readonly alt: PExpr;
   readonly index: number;

@@ -100,6 +100,54 @@ An alternative that's never covered, even with targeted generation, is often
 **dead**: PEG ordered choice means it can never match (e.g. `"a" | "ab"`).
 Built-in rules are excluded by default (`summary({includeBuiltIns: true})`).
 
+### `coveringSuite(grammar, options?)`
+
+Returns `{examples, uncovered}`: a small, deterministic set of short, valid
+inputs that together exercise every alternative reachable from the start
+rule, in the spirit of Purdom's sentence generator (Purdom, "A sentence
+generator for testing parsers", BIT 1972). `uncovered` lists the alternatives
+it couldn't produce a valid input for, which are often dead.
+
+It handles the deepest alternatives first, since their derivations cover
+many others along the way. For each alternative not yet covered, it generates
+derivations that include it, as shallow as possible, and keeps the shortest
+valid one. Useful as a regression corpus, or as examples of the language:
+
+| Grammar | Examples | Total size |
+|---|---|---|
+| arith (tests) | 7 | 48 chars |
+| JSON | 24 | 99 chars |
+| Ohm's own grammar | 12 | 730 chars |
+| ES5 | 185 | 4.5 KB |
+
+Minimal derivations naturally hit edge cases like empty repetitions: on the ES5
+grammar from before ohmjs/ohm#626, the suite alone finds the exponent bug
+(`0e+` was accepted).
+
+### `corpusMutationArbitrary(grammar, corpus, options?)`
+
+Generates inputs by mutating a corpus of existing valid inputs, in the style
+of LangFuzz (Holler et al., "Fuzzing with Code Fragments", USENIX Security
+2012). It parses each input, then replaces a few subtrees with fragments of
+the same rule, taken from elsewhere in the corpus or freshly generated.
+
+Since the results have no derivation tree, they shrink by re-parsing. A
+failing input is parsed, and the shrinker tries smaller inputs derived from
+its parse tree:
+
+- replacing a node with a descendant that can take its place;
+- replacing a node with the shortest known fragment of the same rule;
+- deleting an element of a repetition;
+- collapsing whitespace.
+
+This is in the spirit of Perses (Sun et al., ICSE 2018) and Hierarchical Delta
+Debugging (Misherghi & Su, ICSE 2006). In the tests, corpus inputs of 25-80
+characters shrink to counterexamples like `1 - 1 - 1` and `-4 * y`.
+
+Use many small inputs rather than a few big ones: every check parses the whole
+input. For ES5, the statements of underscore.js (450 inputs, about 100 chars
+each) work far better than the whole 25 KB file.
+
 ## How it works
 
 **Generation.** Each parsing expression maps directly to a fast-check
