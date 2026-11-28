@@ -19,6 +19,7 @@
     "fast-check": "^4.2.0"
   },
   "devDependencies": {
+    "acorn": "^8.8.1",
     "fast-check": "^4.2.0",
     "ohm-js-legacy": "workspace:^"
   }
