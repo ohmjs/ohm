@@ -275,7 +275,7 @@ export class GrammarGenerator {
     const printable = fc
       .integer({min: 0, max: 94})
       .map(i => String.fromCharCode(0x20 + ((i + 65) % 95)));
-    const special = fc.constantFrom('\n', '\t', '\r', '\0', 'é', ' ', '😀');
+    const special = fc.constantFrom('\n', '\t', '\r', '\0', '\u00E9', '\u2028', '\u{1F600}');
     return (this._anyChar = fc.oneof(
       {withCrossShrink: true},
       {arbitrary: printable, weight: 8},
