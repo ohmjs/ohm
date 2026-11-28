@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
-import {Coverage, grammarArbitrary, makeMatchPredicate, referenceParser} from '../index.ts';
+import {Coverage, grammarArbitrary, referenceParser} from '../index.ts';
 import {arith} from './fixtures/arith.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -65,7 +65,7 @@ test('boundary: generates identifiers that start with keywords, and glued tokens
     numRuns: 300,
     seed: 1,
   });
-  const ok = makeMatchPredicate(arith as any, 'Exp');
+  const ok = (s: string) => arith.match(s).succeeded();
   assert.ok(samples.every(ok));
   assert.ok(
     samples.some(s => /(^|[^\p{L}])(let|in)[\p{L}\d]/u.test(s.replace(/let \S+ =|in /g, '')))
@@ -77,7 +77,14 @@ test('canonical trees', () => {
   const parse = referenceParser(json as any);
   assert.deepEqual(parse('{"a": [1, true]}'), [
     'Object_nonEmpty',
-    ['Pair', ['stringLiteral', '"a"'], ['Array_nonEmpty', ['numberLiteral', '1'], ['True']]],
+    '{',
+    [
+      'Pair',
+      ['stringLiteral', '"a"'],
+      ':',
+      ['Array_nonEmpty', '[', ['numberLiteral', '1'], ',', ['True', 'true'], ']'],
+    ],
+    '}',
   ]);
   assert.equal(parse('{'), null);
 
@@ -86,28 +93,34 @@ test('canonical trees', () => {
       Start = ListOf<Item, ","> ";"
       Item = Item ("+" | "-") digit -- op
            | "-"* digit -- neg
-           | kw digit -- kw
-      kw = "x" ~digit
+      Pairs = (Key ":" digit)*
+      Key = letter
     }
   `);
   const p = referenceParser(g as any);
-  // Terminals in a choice or a count-carrying repetition are kept; others aren't.
-  assert.deepEqual(p('1+2-3, --4, x 5;'), [
+  assert.deepEqual(p('1+2-3, --4;'), [
     'Start',
     [
-      'ListOf',
+      'NonemptyListOf',
       [
         'Item_op',
         ['Item_op', ['Item_neg', ['digit', '1']], '+', ['digit', '2']],
         '-',
         ['digit', '3'],
       ],
+      ',',
       ['Item_neg', '-', '-', ['digit', '4']],
-      ['Item_kw', ['digit', '5']],
     ],
+    ';',
   ]);
-  assert.deepEqual(referenceParser(g as any, {keep: ['Start'], inline: ['Item_neg']})('-4;'), [
-    'Start',
-    ['ListOf', '-', ['digit', '4']],
+  // Children are in source order, even though Ohm stores iterations column by column.
+  assert.deepEqual(referenceParser(g as any, {startRule: 'Pairs'})('a:1 b:2'), [
+    'Pairs',
+    ['letter', 'a'],
+    ':',
+    ['digit', '1'],
+    ['letter', 'b'],
+    ':',
+    ['digit', '2'],
   ]);
 });

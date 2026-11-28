@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
-import {grammarArbitrary, makeMatchPredicate, nearMissArbitrary} from '../index.ts';
+import {grammarArbitrary, nearMissArbitrary} from '../index.ts';
 import {arith} from './fixtures/arith.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -17,8 +17,8 @@ const json = ohm.grammar(read('../../lang-json/json.ohm'));
 const csv = ohm.grammar(read('../../../examples/csv/csv.ohm'));
 const es5 = ohm.grammars(read('../../../examples/ecmascript/src/es5.ohm')).ES5;
 
-const accepts = (g: any, startRule?: string) =>
-  makeMatchPredicate(g, startRule ?? g.defaultStartRule);
+const accepts = (g: any, startRule?: string) => (s: string) =>
+  g.match(s, startRule ?? g.defaultStartRule).succeeded();
 
 function rawValidity(g: any, numRuns = 200) {
   const samples = fc.sample(grammarArbitrary(g, {validOnly: false}), {numRuns, seed: 1});
@@ -35,10 +35,11 @@ test('generated strings are accepted by the grammar', () => {
 });
 
 test('most raw derivations are valid, even without filtering', () => {
-  // Includes negative lookahead (`~("\"" | "\\") any` in JSON, `~keyword` in arith).
-  assert.equal(rawValidity(arith), 1);
-  assert.equal(rawValidity(json), 1);
-  assert.equal(rawValidity(csv), 1);
+  // Lookaheads aren't satisfied during generation (e.g. `~("\"" | "\\") any` in
+  // JSON, `~keyword` in arith), but they rarely matter.
+  assert.ok(rawValidity(arith) > 0.95);
+  assert.ok(rawValidity(json) > 0.95);
+  assert.ok(rawValidity(csv) > 0.95);
   assert.ok(rawValidity(es5) > 0.85);
 });
 

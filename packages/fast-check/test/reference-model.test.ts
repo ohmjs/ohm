@@ -8,18 +8,18 @@ import test from 'node:test';
 import fc from 'fast-check';
 
 import {conformanceProperty, grammarArbitrary, nearMissArbitrary} from '../index.ts';
-import {arith, fastParse, referenceParse, treeOptions} from './fixtures/arith.ts';
+import {arith, fastParse, referenceParse} from './fixtures/arith.ts';
 import type {Bugs} from './fixtures/arith.ts';
 
 function findCounterexample(bugs: Bugs, seed = 1): string | undefined {
-  const prop = conformanceProperty(arith as any, s => fastParse(s, bugs), treeOptions);
+  const prop = conformanceProperty(arith as any, s => fastParse(s, bugs));
   const out = fc.check(prop, {seed, numRuns: 1000});
   return out.failed ? out.counterexample![0] : undefined;
 }
 
 test('the correct parser conforms to the grammar', () => {
   fc.assert(
-    conformanceProperty(arith as any, s => fastParse(s), treeOptions),
+    conformanceProperty(arith as any, s => fastParse(s)),
     {seed: 1, numRuns: 2000}
   );
 });
@@ -27,11 +27,19 @@ test('the correct parser conforms to the grammar', () => {
 test('the canonical trees match', () => {
   assert.deepEqual(referenceParse('let x = 1 in -(x - 2) * y'), [
     'PriExp_let',
+    ['let', 'let'],
     ['ident', 'x'],
+    '=',
     ['number', '1'],
+    ['in', 'in'],
     [
       'MulExp_times',
-      ['PriExp_neg', ['AddExp_minus', ['ident', 'x'], ['number', '2']]],
+      [
+        'PriExp_neg',
+        '-',
+        ['PriExp_paren', '(', ['AddExp_minus', ['ident', 'x'], '-', ['number', '2']], ')'],
+      ],
+      '*',
       ['ident', 'y'],
     ],
   ]);

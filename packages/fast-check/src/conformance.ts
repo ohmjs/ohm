@@ -1,17 +1,14 @@
 import fc from 'fast-check';
 
 import {formatTree, referenceParser, treesEqual} from './canonicalTree.ts';
-import type {CanonicalTreeOptions, Tree} from './canonicalTree.ts';
+import type {Tree} from './canonicalTree.ts';
 import {grammarArbitrary} from './generator.ts';
 import type {GrammarArbitraryOptions} from './generator.ts';
 import {nearMissArbitrary} from './nearMiss.ts';
 import type {NearMissOptions} from './nearMiss.ts';
 import type {GrammarLike} from './pexprs.ts';
 
-export interface ConformanceOptions
-  extends GrammarArbitraryOptions,
-    NearMissOptions,
-    CanonicalTreeOptions {
+export interface ConformanceOptions extends GrammarArbitraryOptions, NearMissOptions {
   /** Include near misses (mostly-invalid inputs) as well as valid ones. Default: true. */
   nearMisses?: boolean;
 }
@@ -46,7 +43,7 @@ export function conformanceProperty(
   parse: (input: string) => Tree | null,
   opts: ConformanceOptions = {}
 ): fc.IPropertyWithHooks<[string]> {
-  const reference = referenceParser(grammar, opts);
+  const reference = referenceParser(grammar, {startRule: opts.startRule});
   return fc.property(conformanceInputs(grammar, opts), input => {
     const expected = reference(input);
     let actual: Tree | null;

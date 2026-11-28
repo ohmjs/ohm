@@ -23,8 +23,8 @@ When it fails, you get a minimal counterexample and both trees:
 
 ```
 Parser disagrees with the grammar on "-0*0"
-  expected: (MulExp_times (PriExp_neg (number "0")) (number "0"))
-  actual:   (PriExp_neg (MulExp_times (number "0") (number "0")))
+  expected: (MulExp_times (PriExp_neg "-" (number "0")) "*" (number "0"))
+  actual:   (PriExp_neg "-" (MulExp_times (number "0") "*" (number "0")))
 ```
 
 See `test/reference-model.test.ts` for a complete example, with planted bugs in
@@ -48,20 +48,15 @@ generate only valid inputs.
 
 Returns `(input) => Tree | null`, which parses with the grammar and returns a
 **canonical tree**. This format is the contract between the grammar and
-another parser:
+another parser. It's Ohm's parse tree, simplified in three ways:
 
-- A node is `[ruleName, ...children]`, e.g. `["AddExp_plus", left, right]`.
-- A token (a lexical rule applied from a syntactic rule) is `[ruleName, text]`.
-- Unit productions are transparent: `Exp = AddExp` gives no `Exp` node.
-- Anything fully determined by the grammar is omitted: punctuation, and
-  constant tokens like `let = "let" ~alnum`. A terminal is kept only where it
-  carries information: inside a choice (`("+" | "-")`), or in a repetition
-  that has no nonterminal to imply its count (`"-"*`).
-- `ListOf<elem, sep>` gives `["ListOf", ...elems]`.
+- A token (an application of a lexical rule) is `[ruleName, text]`.
+- Unit productions are omitted: `Exp = AddExp` gives no `Exp` node.
+- Iterations (`*`, `+`, `?`) are flattened into their parent.
 
-Options: `inline` (rules to replace with their children, e.g. a parenthesized
-expression), `keep` (rules to always keep), `tokens` (syntactic rules to treat
-as tokens), `terminals` (`true`, `false`, or `'auto'`).
+So a node is `[ruleName, ...children]`, with children (nodes, tokens and
+terminals) in source order. For example, `1 + x` gives
+`["AddExp_plus", ["number", "1"], "+", ["ident", "x"]]`.
 
 ### `grammarArbitrary(grammar, options?)`
 
@@ -75,7 +70,7 @@ Returns an `fc.Arbitrary<string>` of strings in the grammar's language.
   specific rules, e.g. a small pool of identifiers. Overriding `spaces`
   controls what goes between tokens in syntactic rules.
 - `validOnly` (default `true`): check each string against the grammar and
-  discard non-matches. Can also be a custom predicate, or `false`.
+  discard non-matches.
 - `targeted` (default `false`): coverage-guided generation. Half the inputs
   are each built to exercise one specific alternative, picked uniformly from
   all alternatives reachable from the start rule.
@@ -84,8 +79,6 @@ Returns an `fc.Arbitrary<string>` of strings in the grammar's language.
   lookahead (`ident = ~keyword ...`), it also generates tokens that start
   with an excluded word (`letter`, `in2`) or are a prefix of one (`le`).
 - `coverage`: a `Coverage` object to record which alternatives were exercised.
-- `depthSize`: passed to fast-check, controls how quickly generation biases
-  toward simple alternatives as it goes deeper.
 
 ### `nearMissArbitrary(grammar, options?)`
 
@@ -129,11 +122,10 @@ the target*. Generation then follows a feasible path to the target, choosing
 randomly among the options that can reach it, and generates everything off
 that path normally.
 
-**Lookahead.** For `~e rest` and `&e rest` inside a sequence, the text
-generated for `rest` is filtered with a small PEG interpreter that checks
-whether `e` matches a prefix. That handles idioms like `~"\"" any` and
-`~keyword ident`. Anything it can't resolve is left to the final validity
-check.
+**Lookahead.** Lookaheads (`~e`, `&e`) don't consume input, so generation
+ignores them and leaves them to the final validity check. That's rarely an
+issue in practice: for typical grammars, more than 90% of raw derivations are
+valid (100% for most small grammars).
 
 **Shrinking.** Values are derivation trees, not flat strings, so shrinking works
 at the level of the grammar:
@@ -155,18 +147,17 @@ produces valid inputs.
 
 `scripts/es5-vs-acorn.ts` fuzzes `examples/ecmascript/src/es5.ohm` against
 acorn (in ES5 mode). It ignores early errors, which a context-free grammar
-isn't expected to catch. `scripts/es5-charclasses.ts` checks the grammar's
-character classes exhaustively, over every BMP code point. Random generation
-can't find characters *missing* from a class, because it only generates
-characters the grammar mentions.
+isn't expected to catch. It found the bugs fixed in ohmjs/ohm#626. (Some of
+those were missing characters in the grammar's Unicode character classes,
+which random generation can't find, since it only generates characters the
+grammar mentions. Those were found by an exhaustive check over every code point.)
 
 ## Known limitations
 
-- **Lookahead past the end of a sequence** (e.g. `keyword = "if" ~identPart`,
-  or ES5's `&"}"` for automatic semicolon insertion) can't be checked locally.
-  The validity filter discards the bad cases (roughly 5% of raw ES5 derivations).
-- **PEG-specific mismatches** between a derivation and what the parser does
-  (ordered choice, greedy repetition) are also left to the filter.
+- **Lookahead and other PEG-specific mismatches** between a derivation and
+  what the parser does (ordered choice, greedy repetition) are left to the
+  validity filter. It discards about 7% of raw ES5 derivations, and about half
+  for Ohm's own grammar (comments are the main culprit).
 - `referenceParser` needs a v17 grammar (`ohm-js-legacy`). Generation should
   also work with v18 grammars from `@ohm-js/compiler/compat`, since they have
   the same `rules` structure, but that's untested.

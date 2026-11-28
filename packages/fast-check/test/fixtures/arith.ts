@@ -34,14 +34,11 @@ export const arithSource = String.raw`
 
 export const arith = ohm.grammar(arithSource);
 
-// Parentheses don't need to appear in the tree.
-export const treeOptions = {inline: ['PriExp_paren']};
-
 /**
  * Parse with the Ohm grammar, producing a canonical tree like
- * `["AddExp_plus", ["number", "1"], ["ident", "x"]]`, or null on failure.
+ * `["AddExp_plus", ["number", "1"], "+", ["ident", "x"]]`, or null on failure.
  */
-export const referenceParse = referenceParser(arith as any, treeOptions);
+export const referenceParse = referenceParser(arith as any);
 
 export interface Bugs {
   /** Parse `a - b - c` as `a - (b - c)`. */
@@ -124,9 +121,9 @@ export function fastParse(input: string, bugs: Bugs = {}): Tree | null {
     if (eat('(')) {
       const e = exp();
       expect(')');
-      return e;
+      return ['PriExp_paren', '(', e, ')'];
     }
-    if (eat('-')) return ['PriExp_neg', bugs.negBindsLoosely ? mul() : pri()];
+    if (eat('-')) return ['PriExp_neg', '-', bugs.negBindsLoosely ? mul() : pri()];
     skip();
     if (keywordAt('let')) {
       pos += 3;
@@ -136,7 +133,7 @@ export function fastParse(input: string, bugs: Bugs = {}): Tree | null {
       skip();
       if (!keywordAt('in')) fail();
       pos += 2;
-      return ['PriExp_let', id, e1, exp()];
+      return ['PriExp_let', ['let', 'let'], id, '=', e1, ['in', 'in'], exp()];
     }
     return number() ?? ident() ?? fail();
   };
@@ -144,8 +141,8 @@ export function fastParse(input: string, bugs: Bugs = {}): Tree | null {
   const mul = (): Tree => {
     let left = pri();
     for (;;) {
-      if (eat('*')) left = ['MulExp_times', left, pri()];
-      else if (eat('/')) left = ['MulExp_div', left, pri()];
+      if (eat('*')) left = ['MulExp_times', left, '*', pri()];
+      else if (eat('/')) left = ['MulExp_div', left, '/', pri()];
       else return left;
     }
   };
@@ -153,10 +150,10 @@ export function fastParse(input: string, bugs: Bugs = {}): Tree | null {
   const add = (): Tree => {
     let left = mul();
     for (;;) {
-      if (eat('+')) left = ['AddExp_plus', left, mul()];
+      if (eat('+')) left = ['AddExp_plus', left, '+', mul()];
       else if (eat('-')) {
-        if (bugs.rightAssocMinus) return ['AddExp_minus', left, add()];
-        left = ['AddExp_minus', left, mul()];
+        if (bugs.rightAssocMinus) return ['AddExp_minus', left, '-', add()];
+        left = ['AddExp_minus', left, '-', mul()];
       } else return left;
     }
   };

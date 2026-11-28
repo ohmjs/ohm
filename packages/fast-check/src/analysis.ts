@@ -2,6 +2,66 @@ import {applyKey, instantiateBody, kindOf} from './pexprs.ts';
 import type {GrammarLike, PExpr} from './pexprs.ts';
 
 /**
+ * A least-fixpoint computation of a "height" for every rule application,
+ * shared by `HeightAnalysis` and `TargetHeights`. Subclasses define the
+ * height of each kind of expression, and call `appHeight` for applications.
+ */
+abstract class FixpointHeights {
+  private heights = new Map<string, number>();
+  private pending: PExpr[] = [];
+  private apps: PExpr[] = [];
+
+  abstract bodyOf(app: PExpr): PExpr;
+  protected abstract heightOf(expr: PExpr, unit: boolean): number;
+
+  /**
+   * Min height of `expr`. `unit` indicates that `expr` is an entire
+   * alternative or rule body (see `HeightAnalysis`).
+   */
+  height(expr: PExpr, unit = false): number {
+    return this.settled(() => this.heightOf(expr, unit));
+  }
+
+  /** Evaluates `f`, first solving for any rule applications it depends on. */
+  protected settled(f: () => number): number {
+    const h = f();
+    if (this.pending.length === 0) return h;
+    this.solve();
+    return f();
+  }
+
+  protected appHeight(app: PExpr, unit: boolean): number {
+    const key = applyKey(app);
+    const h = this.heights.get(key);
+    if (h === undefined) {
+      this.heights.set(key, Infinity);
+      this.pending.push(app);
+      return Infinity;
+    }
+    // Unit applications are free; others cost one level.
+    return (unit ? 0 : 1) + h;
+  }
+
+  private solve() {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      // Evaluating a body can discover new applications.
+      this.apps.push(...this.pending.splice(0));
+      for (const app of this.apps) {
+        const key = applyKey(app);
+        const h = this.heightOf(this.bodyOf(app), true);
+        if (h < this.heights.get(key)!) {
+          this.heights.set(key, h);
+          changed = true;
+        }
+      }
+      if (this.pending.length > 0) changed = true;
+    }
+  }
+}
+
+/**
  * Computes the minimum height of a derivation tree for parsing expressions.
  *
  * Height counts nested rule applications, except for *unit* applications:
@@ -14,30 +74,16 @@ import type {GrammarLike, PExpr} from './pexprs.ts';
  * This is what lets the generator guarantee termination: with a remaining
  * budget of `r`, we only choose alternatives whose min height is <= r.
  */
-export class HeightAnalysis {
+export class HeightAnalysis extends FixpointHeights {
   readonly grammar: GrammarLike;
   readonly opaqueRules: Set<string>;
-  private heights = new Map<string, number>();
   private unitClosures = new Map<string, Set<string>>();
   private bodies = new Map<string, PExpr>();
-  private pending: PExpr[] = [];
 
   constructor(grammar: GrammarLike, opaqueRules: Iterable<string> = []) {
+    super();
     this.grammar = grammar;
     this.opaqueRules = new Set(opaqueRules);
-  }
-
-  /**
-   * Min height of `expr`. Triggers a fixpoint computation if needed.
-   * `unit` indicates that `expr` is an entire alternative or rule body.
-   */
-  height(expr: PExpr, unit = false): number {
-    const h = this.heightNoFixpoint(expr, unit);
-    if (this.pending.length > 0) {
-      this.solve();
-      return this.heightNoFixpoint(expr, unit);
-    }
-    return h;
   }
 
   bodyOf(app: PExpr): PExpr {
@@ -84,65 +130,107 @@ export class HeightAnalysis {
     return ans;
   }
 
-  private solve() {
-    const apps: PExpr[] = [];
-    let changed = true;
-    while (changed) {
-      changed = false;
-      // Registering new applications can happen while we iterate.
-      apps.push(...this.pending.splice(0));
-      for (const app of apps) {
-        const key = applyKey(app);
-        const h = this.heightNoFixpoint(this.bodyOf(app), true);
-        if (h < this.heights.get(key)!) {
-          this.heights.set(key, h);
-          changed = true;
-        }
-      }
-      if (this.pending.length > 0) changed = true;
-    }
-  }
-
-  private heightNoFixpoint(expr: PExpr, unit = false): number {
+  protected heightOf(expr: PExpr, unit: boolean): number {
     switch (kindOf(expr)) {
-      case 'any':
-      case 'end':
-      case 'Terminal':
-      case 'Range':
-      case 'UnicodeChar':
-      case 'CaseInsensitiveTerminal':
-      case 'Not':
-      case 'Lookahead':
-      case 'Star':
-      case 'Opt':
-        return 0;
-      case 'Param':
-        throw new Error('Unexpected Param in instantiated rule body');
       case 'Plus':
       case 'Lex':
-        return this.heightNoFixpoint(expr.expr);
+        return this.heightOf(expr.expr, false);
       case 'Seq': {
-        if (expr.factors.length === 1) return this.heightNoFixpoint(expr.factors[0], unit);
+        if (expr.factors.length === 1) return this.heightOf(expr.factors[0], unit);
         let h = 0;
-        for (const f of expr.factors) h = Math.max(h, this.heightNoFixpoint(f));
+        for (const f of expr.factors) h = Math.max(h, this.heightOf(f, false));
         return h;
       }
       case 'Alt': {
         let h = Infinity;
-        for (const t of expr.terms) h = Math.min(h, this.heightNoFixpoint(t, unit));
+        for (const t of expr.terms) h = Math.min(h, this.heightOf(t, unit));
         return h;
       }
-      case 'Apply': {
-        const cost = unit ? 0 : 1;
-        if (this.opaqueRules.has(expr.ruleName)) return cost;
-        // `heights` stores the min height of the rule *body*.
-        const key = applyKey(expr);
-        const h = this.heights.get(key);
-        if (h !== undefined) return cost + h;
-        this.heights.set(key, Infinity);
-        this.pending.push(expr);
-        return Infinity;
+      case 'Apply':
+        if (this.opaqueRules.has(expr.ruleName)) return unit ? 0 : 1;
+        return this.appHeight(expr, unit);
+      case 'Param':
+        throw new Error('Unexpected Param in instantiated rule body');
+      default:
+        // Terminals, ranges, lookaheads, `*` and `?`: no rule applications needed.
+        return 0;
+    }
+  }
+}
+
+/** A coverage target: a particular alternative of a particular choice in the grammar. */
+export interface Target {
+  readonly id: number;
+  /** The rule application whose body contains the choice, e.g. `PriExp`. */
+  readonly rule: string;
+  /** The alternative, e.g. `PriExp_paren` or `"+"`. */
+  readonly alternative: string;
+  /** True if the rule is one of Ohm's built-in rules (e.g. `alnum`, `ListOf`). */
+  readonly builtIn: boolean;
+  /** The choice expression (an Alt) and the index of the alternative. */
+  readonly alt: PExpr;
+  readonly index: number;
+}
+
+/**
+ * Like `HeightAnalysis`, but computes the min height of a derivation that
+ * *includes* a specific target alternative (Infinity if there's none).
+ * This is what drives targeted generation.
+ */
+export class TargetHeights extends FixpointHeights {
+  readonly target: Target;
+  private base: HeightAnalysis;
+
+  constructor(base: HeightAnalysis, target: Target) {
+    super();
+    this.base = base;
+    this.target = target;
+  }
+
+  bodyOf(app: PExpr): PExpr {
+    return this.base.bodyOf(app);
+  }
+
+  /** Height of a sequence whose j-th factor carries the target. */
+  seqHeightVia(factors: PExpr[], j: number): number {
+    return this.settled(() => this.seqVia(factors, j));
+  }
+
+  private seqVia(factors: PExpr[], j: number): number {
+    let h = this.heightOf(factors[j], false);
+    if (!Number.isFinite(h)) return h;
+    factors.forEach((f, k) => {
+      if (k !== j) h = Math.max(h, this.base.height(f));
+    });
+    return h;
+  }
+
+  protected heightOf(expr: PExpr, unit: boolean): number {
+    switch (kindOf(expr)) {
+      case 'Alt': {
+        if (expr === this.target.alt) {
+          return this.base.height(expr.terms[this.target.index], unit);
+        }
+        let h = Infinity;
+        for (const t of expr.terms) h = Math.min(h, this.heightOf(t, unit));
+        return h;
       }
+      case 'Seq': {
+        const fs = expr.factors;
+        if (fs.length === 1) return this.heightOf(fs[0], unit);
+        return Math.min(...fs.map((_: PExpr, j: number) => this.seqVia(fs, j)));
+      }
+      case 'Star':
+      case 'Plus':
+      case 'Opt':
+      case 'Lex':
+        return this.heightOf(expr.expr, false);
+      case 'Apply':
+        if (this.base.opaqueRules.has(expr.ruleName)) return Infinity;
+        return this.appHeight(expr, unit);
+      default:
+        // Can't contain the target.
+        return Infinity;
     }
   }
 }

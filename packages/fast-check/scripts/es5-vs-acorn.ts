@@ -11,7 +11,7 @@ import * as acorn from 'acorn';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
-import {conformanceInputs, makeMatchPredicate} from '../index.ts';
+import {conformanceInputs} from '../index.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(
@@ -21,7 +21,7 @@ const src = fs.readFileSync(
 // ES5Lax has sloppy-mode reserved words, like acorn's default (non-module) mode.
 const es5 = ohm.grammars(src).ES5Lax;
 
-const ohmAccepts = makeMatchPredicate(es5 as any, 'Program');
+const ohmAccepts = (s: string) => es5.match(s, 'Program').succeeded();
 const acornError = (s: string): string | null => {
   try {
     acorn.parse(s, {ecmaVersion: 5, sourceType: 'script'});

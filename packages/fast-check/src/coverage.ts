@@ -1,22 +1,8 @@
-import type {HeightAnalysis} from './analysis.ts';
+import type {HeightAnalysis, Target} from './analysis.ts';
 import {applyKey, kindOf} from './pexprs.ts';
 import type {GrammarLike, PExpr} from './pexprs.ts';
 import {forEachMark} from './tree.ts';
 import type {Frag} from './tree.ts';
-
-/** A coverage target: a particular alternative of a particular choice in the grammar. */
-export interface Target {
-  readonly id: number;
-  /** The rule application whose body contains the choice, e.g. `PriExp`. */
-  readonly rule: string;
-  /** The alternative, e.g. `PriExp_paren` or `"+"`. */
-  readonly alternative: string;
-  /** True if the rule is one of Ohm's built-in rules (e.g. `alnum`, `ListOf`). */
-  readonly builtIn: boolean;
-  /** The choice expression (an Alt) and the index of the alternative. */
-  readonly alt: PExpr;
-  readonly index: number;
-}
 
 const BUILT_IN_RULE_NAMES = new Set([
   'alnum',
@@ -111,103 +97,6 @@ export function enumerateTargets(
     visit(analysis.bodyOf(app), key, app.ruleName);
   }
   return targets;
-}
-
-/**
- * Like `HeightAnalysis`, but computes the min height of a derivation that
- * *includes* a specific target alternative (Infinity if there's none).
- * This is what drives targeted generation.
- */
-export class TargetHeights {
-  readonly target: Target;
-  private base: HeightAnalysis;
-  private heights = new Map<string, number>();
-  private pending: PExpr[] = [];
-
-  constructor(base: HeightAnalysis, target: Target) {
-    this.base = base;
-    this.target = target;
-  }
-
-  height(expr: PExpr, unit = false): number {
-    const h = this.heightNoFixpoint(expr, unit);
-    if (this.pending.length > 0) {
-      this.solve();
-      return this.heightNoFixpoint(expr, unit);
-    }
-    return h;
-  }
-
-  private solve() {
-    const apps: PExpr[] = [];
-    let changed = true;
-    while (changed) {
-      changed = false;
-      apps.push(...this.pending.splice(0));
-      for (const app of apps) {
-        const key = applyKey(app);
-        const h = this.heightNoFixpoint(this.base.bodyOf(app), true);
-        if (h < this.heights.get(key)!) {
-          this.heights.set(key, h);
-          changed = true;
-        }
-      }
-      if (this.pending.length > 0) changed = true;
-    }
-  }
-
-  private heightNoFixpoint(expr: PExpr, unit = false): number {
-    switch (kindOf(expr)) {
-      case 'Alt': {
-        if (expr === this.target.alt) {
-          return this.base.height(expr.terms[this.target.index], unit);
-        }
-        let h = Infinity;
-        for (const t of expr.terms) h = Math.min(h, this.heightNoFixpoint(t, unit));
-        return h;
-      }
-      case 'Seq': {
-        const fs = expr.factors;
-        if (fs.length === 1) return this.heightNoFixpoint(fs[0], unit);
-        return Math.min(...fs.map((_: PExpr, j: number) => this.seqVia(fs, j)));
-      }
-      case 'Star':
-      case 'Plus':
-      case 'Opt':
-      case 'Lex':
-        return this.heightNoFixpoint(expr.expr);
-      case 'Apply': {
-        if (this.base.opaqueRules.has(expr.ruleName)) return Infinity;
-        const key = applyKey(expr);
-        const h = this.heights.get(key);
-        if (h !== undefined) return (unit ? 0 : 1) + h;
-        this.heights.set(key, Infinity);
-        this.pending.push(expr);
-        return Infinity;
-      }
-      default:
-        return Infinity;
-    }
-  }
-
-  /** Height of a sequence whose j-th factor carries the target. */
-  seqHeightVia(factors: PExpr[], j: number): number {
-    const h = this.seqVia(factors, j);
-    if (this.pending.length > 0) {
-      this.solve();
-      return this.seqVia(factors, j);
-    }
-    return h;
-  }
-
-  private seqVia(factors: PExpr[], j: number): number {
-    let h = this.heightNoFixpoint(factors[j]);
-    if (!Number.isFinite(h)) return h;
-    factors.forEach((f, k) => {
-      if (k !== j) h = Math.max(h, this.base.height(f));
-    });
-    return h;
-  }
 }
 
 export interface CoverageSummary {
