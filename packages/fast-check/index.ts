@@ -2,6 +2,12 @@ export {GrammarGenerator, grammarArbitrary, makeMatchPredicate} from './src/gene
 export type {GrammarArbitraryOptions} from './src/generator.ts';
 export {nearMissArbitrary, grammarAlphabet, applyMutation} from './src/nearMiss.ts';
 export type {Mutation, NearMissOptions} from './src/nearMiss.ts';
+export {referenceParser, formatTree, treesEqual} from './src/canonicalTree.ts';
+export type {Tree, CanonicalTreeOptions} from './src/canonicalTree.ts';
+export {conformanceInputs, conformanceProperty} from './src/conformance.ts';
+export type {ConformanceOptions} from './src/conformance.ts';
+export {Coverage} from './src/coverage.ts';
+export type {Target, CoverageSummary} from './src/coverage.ts';
 export {render} from './src/tree.ts';
 export type {Frag, Node} from './src/tree.ts';
 export {preferShrinkingTo, boundedFilter} from './src/combinators.ts';

@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 
+import {preferShrinkingTo} from './combinators.ts';
 import {grammarArbitrary} from './generator.ts';
 import type {GrammarArbitraryOptions} from './generator.ts';
 import {kindOf} from './pexprs.ts';
@@ -88,7 +89,12 @@ export function nearMissArbitrary(
   return fc
     .tuple(
       grammarArbitrary(grammar, opts),
-      fc.array(mutation, {minLength: 1, maxLength: opts.maxMutations ?? 2})
+      // At least one mutation, but shrinking tries removing them all: the bug
+      // may not have anything to do with the mutation.
+      preferShrinkingTo(
+        fc.array(mutation, {minLength: 1, maxLength: opts.maxMutations ?? 2}),
+        [] as Mutation[]
+      )
     )
     .map(([s, ms]) => ms.reduce(applyMutation, s));
 }

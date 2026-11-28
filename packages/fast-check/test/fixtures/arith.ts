@@ -3,6 +3,9 @@
 
 import * as ohm from 'ohm-js-legacy';
 
+import {referenceParser} from '../../index.ts';
+import type {Tree} from '../../index.ts';
+
 export const arithSource = String.raw`
   Arith {
     Exp = AddExp
@@ -31,28 +34,14 @@ export const arithSource = String.raw`
 
 export const arith = ohm.grammar(arithSource);
 
-// The reference semantics: convert to an S-expression.
-const semantics = arith.createSemantics().addOperation('sexp', {
-  AddExp_plus: (a, _, b) => `(+ ${a.sexp()} ${b.sexp()})`,
-  AddExp_minus: (a, _, b) => `(- ${a.sexp()} ${b.sexp()})`,
-  MulExp_times: (a, _, b) => `(* ${a.sexp()} ${b.sexp()})`,
-  MulExp_div: (a, _, b) => `(/ ${a.sexp()} ${b.sexp()})`,
-  PriExp_paren: (_, e, __) => e.sexp(),
-  PriExp_neg: (_, e) => `(neg ${e.sexp()})`,
-  PriExp_let: (_let, id, _eq, e1, _in, e2) => `(let ${id.sexp()} ${e1.sexp()} ${e2.sexp()})`,
-  number(_int, _dot, _frac) {
-    return String(Number(this.sourceString));
-  },
-  ident(_first, _rest) {
-    return this.sourceString;
-  },
-});
+// Parentheses don't need to appear in the tree.
+export const treeOptions = {inline: ['PriExp_paren']};
 
-/** Parse with the Ohm grammar. Returns an S-expression, or null on failure. */
-export function referenceParse(input: string): string | null {
-  const m = arith.match(input);
-  return m.succeeded() ? semantics(m).sexp() : null;
-}
+/**
+ * Parse with the Ohm grammar, producing a canonical tree like
+ * `["AddExp_plus", ["number", "1"], ["ident", "x"]]`, or null on failure.
+ */
+export const referenceParse = referenceParser(arith as any, treeOptions);
 
 export interface Bugs {
   /** Parse `a - b - c` as `a - (b - c)`. */
@@ -61,13 +50,18 @@ export interface Bugs {
   noLeadingZeros?: boolean;
   /** Forget to check that the entire input was consumed. */
   ignoreTrailingInput?: boolean;
+  /** Reject identifiers that merely *start* with a keyword, like `letter`. */
+  keywordPrefix?: boolean;
+  /** Parse `-a * b` as `-(a * b)`. Accepts exactly the right inputs! */
+  negBindsLoosely?: boolean;
 }
 
 /**
  * A hand-written recursive descent parser for the same language — the kind of
- * thing you'd write (or have an AI agent write) for speed. Optionally with bugs.
+ * thing you'd write (or have an AI agent write) for speed. It produces the
+ * same canonical tree as `referenceParse`. Optionally with bugs.
  */
-export function fastParse(input: string, bugs: Bugs = {}): string | null {
+export function fastParse(input: string, bugs: Bugs = {}): Tree | null {
   let pos = 0;
 
   const isSpace = (c: string) => c <= ' ';
@@ -97,25 +91,23 @@ export function fastParse(input: string, bugs: Bugs = {}): string | null {
   };
   const expect = (s: string) => eat(s) || fail();
 
-  const atKeyword = (): boolean => {
-    for (const kw of ['let', 'in']) {
-      if (input.startsWith(kw, pos)) {
-        const next = String.fromCodePoint(input.codePointAt(pos + kw.length) ?? 0);
-        if (pos + kw.length >= input.length || !isAlnum(next)) return true;
-      }
-    }
-    return false;
+  const keywordAt = (kw: string): boolean => {
+    if (!input.startsWith(kw, pos)) return false;
+    if (bugs.keywordPrefix) return true;
+    const next = pos + kw.length;
+    return next >= input.length || !isAlnum(String.fromCodePoint(input.codePointAt(next)!));
   };
+  const atKeyword = () => keywordAt('let') || keywordAt('in');
 
-  const ident = (): string | null => {
+  const ident = (): Tree | null => {
     skip();
     if (atKeyword() || !isLetter(peekCp())) return null;
     const start = pos;
     while (pos < input.length && isAlnum(peekCp())) pos += peekCp().length;
-    return input.slice(start, pos);
+    return ['ident', input.slice(start, pos)];
   };
 
-  const number = (): string | null => {
+  const number = (): Tree | null => {
     skip();
     const start = pos;
     while (isDigit(peekChar())) pos++;
@@ -125,58 +117,51 @@ export function fastParse(input: string, bugs: Bugs = {}): string | null {
       pos++;
       while (isDigit(peekChar())) pos++;
     }
-    return String(Number(input.slice(start, pos)));
+    return ['number', input.slice(start, pos)];
   };
 
-  const pri = (): string => {
+  const pri = (): Tree => {
     if (eat('(')) {
       const e = exp();
       expect(')');
       return e;
     }
-    if (eat('-')) return `(neg ${pri()})`;
+    if (eat('-')) return ['PriExp_neg', bugs.negBindsLoosely ? mul() : pri()];
     skip();
-    if (atKeyword() && input.startsWith('let', pos)) {
+    if (keywordAt('let')) {
       pos += 3;
       const id = ident() ?? fail();
       expect('=');
       const e1 = exp();
       skip();
-      if (!(atKeyword() && input.startsWith('in', pos))) fail();
+      if (!keywordAt('in')) fail();
       pos += 2;
-      const e2 = exp();
-      return `(let ${id} ${e1} ${e2})`;
+      return ['PriExp_let', id, e1, exp()];
     }
     return number() ?? ident() ?? fail();
   };
 
-  const mul = (): string => {
+  const mul = (): Tree => {
     let left = pri();
     for (;;) {
-      if (eat('*')) left = `(* ${left} ${pri()})`;
-      else if (eat('/')) left = `(/ ${left} ${pri()})`;
+      if (eat('*')) left = ['MulExp_times', left, pri()];
+      else if (eat('/')) left = ['MulExp_div', left, pri()];
       else return left;
     }
   };
 
-  const add = (): string => {
-    const left = mul();
-    if (eat('+')) return addRest(`(+ ${left} ${mul()})`);
-    if (eat('-')) {
-      if (bugs.rightAssocMinus) return `(- ${left} ${add()})`;
-      return addRest(`(- ${left} ${mul()})`);
-    }
-    return left;
-  };
-  const addRest = (left: string): string => {
+  const add = (): Tree => {
+    let left = mul();
     for (;;) {
-      if (eat('+')) left = `(+ ${left} ${mul()})`;
-      else if (eat('-')) left = `(- ${left} ${mul()})`;
-      else return left;
+      if (eat('+')) left = ['AddExp_plus', left, mul()];
+      else if (eat('-')) {
+        if (bugs.rightAssocMinus) return ['AddExp_minus', left, add()];
+        left = ['AddExp_minus', left, mul()];
+      } else return left;
     }
   };
 
-  const exp = (): string => add();
+  const exp = (): Tree => add();
 
   try {
     const result = exp();

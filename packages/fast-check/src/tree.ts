@@ -4,9 +4,33 @@ import fc from 'fast-check';
  * Generated values are *derivation trees* rather than flat strings, so that
  * shrinking can work at the level of the grammar (see `HoistingArbitrary`).
  *
- * A `Frag` is a sequence of literal text and rule-application nodes.
+ * A `Frag` is a sequence of literal text, rule-application nodes, and
+ * (invisible) coverage marks.
  */
-export type Frag = Array<string | Node>;
+export type Frag = Array<string | Node | Mark>;
+
+/**
+ * Records that a particular alternative was chosen during generation. Marks
+ * don't contribute any text; they're used to measure coverage.
+ */
+export class Mark {
+  readonly id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+export function isNode(p: string | Node | Mark): p is Node {
+  return typeof p !== 'string' && !(p instanceof Mark);
+}
+
+/** Calls `f` with the id of every mark in `frag` (including in nested nodes). */
+export function forEachMark(frag: Frag, f: (id: number) => void) {
+  for (const p of frag) {
+    if (p instanceof Mark) f(p.id);
+    else if (typeof p !== 'string') forEachMark(p.parts, f);
+  }
+}
 
 export interface Node {
   /** The (fully-instantiated) rule application, e.g. `Exp` or `ListOf<Exp,",">`. */
@@ -18,7 +42,10 @@ const textCache = new WeakMap<Node, string>();
 
 export function render(frag: Frag): string {
   let ans = '';
-  for (const p of frag) ans += typeof p === 'string' ? p : nodeText(p);
+  for (const p of frag) {
+    if (typeof p === 'string') ans += p;
+    else if (isNode(p)) ans += nodeText(p);
+  }
   return ans;
 }
 
@@ -116,7 +143,7 @@ export class HoistingArbitrary extends fc.Arbitrary<Frag> {
     const found: Node[] = [];
     const visit = (frag: Frag) => {
       for (const p of frag) {
-        if (typeof p === 'string') continue;
+        if (!isNode(p)) continue;
         if (this.canReplace(root.rule, p.rule)) found.push(p);
         visit(p.parts);
       }
