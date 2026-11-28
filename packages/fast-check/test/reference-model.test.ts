@@ -64,6 +64,10 @@ test('bug: not checking for end of input', () => {
   assert.ok(cx.length <= 3, JSON.stringify(cx));
 });
 
+test('bug: identifiers that start with a keyword (needs boundary bias)', () => {
+  assert.match(findCounterexample({keywordPrefix: true})!, /^(let|in)\w+$/);
+});
+
 test('bug: wrong precedence for negation (needs structural comparison)', () => {
   // The buggy parser accepts exactly the same inputs as the grammar...
   const bugs = {negBindsLoosely: true};
