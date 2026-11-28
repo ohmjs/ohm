@@ -9,7 +9,7 @@ import type {GrammarLike} from './pexprs.ts';
 import {render} from './tree.ts';
 
 /** A node in Ohm's parse tree: an application of `rule`, spanning [start, end). */
-interface ParseNode {
+export interface ParseNode {
   rule: string;
   start: number;
   end: number;
@@ -19,7 +19,7 @@ interface ParseNode {
 }
 
 /** Parses inputs with a (v17) grammar, and returns their parse trees. */
-class TreeParser {
+export class TreeParser {
   private g: any;
   private semantics: any;
   private startRule: string;
@@ -68,7 +68,7 @@ class TreeParser {
   }
 }
 
-function* walk(node: ParseNode): Generator<ParseNode> {
+export function* walk(node: ParseNode): Generator<ParseNode> {
   yield node;
   for (const c of node.children) yield* walk(c);
 }

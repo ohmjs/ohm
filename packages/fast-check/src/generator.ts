@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 
-import {HeightAnalysis, TargetHeights} from './analysis.ts';
+import {HeightAnalysis, TargetHeights, violatedFactors} from './analysis.ts';
 import type {Target} from './analysis.ts';
 import {boundedFilter, lazy, preferShrinkingTo} from './combinators.ts';
 import {Coverage, enumerateTargets} from './coverage.ts';
@@ -227,6 +227,7 @@ export class GrammarGenerator {
   // `unit` means that `expr` is an entire alternative or rule body; see HeightAnalysis.
   private arb(expr: PExpr, ctx: Ctx, unit = false): fc.Arbitrary<Frag> {
     const kind = kindOf(expr);
+    if (ctx.t?.target.mutation && expr === ctx.t.target.alt) return this.mutatedArb(ctx);
     if (ctx.t) return this.targetedArb(expr, kind, ctx, unit);
     switch (kind) {
       case 'any':
@@ -294,7 +295,9 @@ export class GrammarGenerator {
       case 'Plus':
       case 'Opt': {
         const targeted = this.arb(expr.expr, ctx);
-        if (kind === 'Opt') return targeted;
+        // The other elements must fit in the budget, which may not be the case
+        // when the targeted element is cheaper than a typical one.
+        if (kind === 'Opt' || this.analysis.height(expr.expr) > ctx.r) return targeted;
         const others = fc
           .array(this.arb(expr.expr, free(ctx)), {
             maxLength: Math.floor((this.maxIterations - 1) / 2),
@@ -310,6 +313,14 @@ export class GrammarGenerator {
       }
     }
     throw new Error(`Internal error: can't target via ${expr}`);
+  }
+
+  /** Generates the mutated form of a mutation target (see `Target`). */
+  private mutatedArb(ctx: Ctx): fc.Arbitrary<Frag> {
+    const {alt, index, mutation} = ctx.t!.target;
+    if (mutation === 'emptyPlus') return constant('');
+    if (index === -1) return this.arb(alt.expr, free(ctx));
+    return this.seq(violatedFactors(alt, index), free(ctx));
   }
 
   private token(arb: fc.Arbitrary<string>, ctx: Ctx): fc.Arbitrary<Frag> {
@@ -504,7 +515,7 @@ export class GrammarGenerator {
     const printable = fc
       .integer({min: 0, max: 94})
       .map(i => String.fromCharCode(0x20 + ((i + 65) % 95)));
-    const special = fc.constantFrom('\n', '\t', '\r', '\0', 'é', ' ', '😀');
+    const special = fc.constantFrom('\n', '\t', '\r', '\0', '\u00E9', '\u2028', '\u{1F600}');
     return (this._anyChar = fc.oneof(
       {withCrossShrink: true},
       {arbitrary: printable, weight: 8},

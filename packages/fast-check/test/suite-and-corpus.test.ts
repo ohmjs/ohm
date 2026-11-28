@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
-import {corpusMutationArbitrary, coveringSuite} from '../index.ts';
+import {boundarySuite, corpusMutationArbitrary, coveringSuite} from '../index.ts';
 import {arith, fastParse, referenceParse} from './fixtures/arith.ts';
 import type {Bugs} from './fixtures/arith.ts';
 
@@ -70,4 +70,40 @@ test('corpusMutationArbitrary: finds bugs, and shrinks them using the grammar', 
     // The corpus inputs are 25-80 characters long.
     assert.ok(out.counterexample![0].length <= 10, JSON.stringify(out.counterexample![0]));
   }
+});
+
+test('boundarySuite: catches boundary bugs that valid inputs miss', () => {
+  const inputs = [...coveringSuite(arith as any).examples, ...boundarySuite(arith as any)];
+  const caught = (bugs: Bugs) =>
+    inputs.some(s => JSON.stringify(fastParse(s, bugs)) !== JSON.stringify(referenceParse(s)));
+  assert.ok(caught({noLeadingZeros: true}));
+  assert.ok(caught({ignoreTrailingInput: true}));
+  assert.ok(caught({keywordPrefix: true}));
+  // ...but not structural bugs, which need combinations of operators.
+  assert.ok(!caught({rightAssocMinus: true}));
+  // The correct parser agrees on all of them.
+  assert.ok(
+    inputs.every(s => JSON.stringify(fastParse(s)) === JSON.stringify(referenceParse(s)))
+  );
+});
+
+test('boundarySuite: zero repetitions, violated lookaheads, and line breaks', () => {
+  const g = ohm.grammar(`
+    G {
+      Start = Item*
+      Item = number | name
+      number = digit+ ("e" digit+)?
+      name = ~"if" letter+
+    }
+  `);
+  const inputs = boundarySuite(g as any);
+  assert.ok(
+    inputs.some(s => /^\d+e$/.test(s)),
+    'an exponent with no digits'
+  );
+  assert.ok(inputs.includes('if'), 'the excluded word');
+  assert.ok(
+    inputs.some(s => s.includes('\n')),
+    'a line break'
+  );
 });

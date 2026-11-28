@@ -50,38 +50,25 @@ function label(expr: PExpr): string {
 }
 
 /**
- * Finds every alternative of every choice (`|`) reachable from `root`.
- * Choices inside lookaheads are skipped, since we don't generate from them.
+ * Calls `f` for every expression reachable from `root`, along with the rule
+ * application whose body it's in. Lookaheads are skipped, since we don't
+ * generate from them.
  */
-export function enumerateTargets(
-  grammar: GrammarLike,
+function forEachReachable(
   analysis: HeightAnalysis,
-  root: PExpr
-): Target[] {
-  const targets: Target[] = [];
+  root: PExpr,
+  f: (expr: PExpr, ruleKey: string, ruleName: string) => void
+) {
   const seenKeys = new Set<string>();
   const work: PExpr[] = [root];
-
   const visit = (expr: PExpr, ruleKey: string, ruleName: string) => {
+    f(expr, ruleKey, ruleName);
     switch (kindOf(expr)) {
       case 'Alt':
-        if (expr.terms.length > 1) {
-          expr.terms.forEach((t: PExpr, index: number) => {
-            targets.push({
-              id: targets.length,
-              rule: ruleKey,
-              alternative: label(t),
-              builtIn: isBuiltInRule(grammar, ruleName),
-              characterRange: kindOf(t) === 'Range',
-              alt: expr,
-              index,
-            });
-          });
-        }
         for (const t of expr.terms) visit(t, ruleKey, ruleName);
         break;
       case 'Seq':
-        for (const f of expr.factors) visit(f, ruleKey, ruleName);
+        for (const fac of expr.factors) visit(fac, ruleKey, ruleName);
         break;
       case 'Star':
       case 'Plus':
@@ -94,7 +81,6 @@ export function enumerateTargets(
         break;
     }
   };
-
   while (work.length > 0) {
     const app = work.pop()!;
     const key = applyKey(app);
@@ -102,7 +88,82 @@ export function enumerateTargets(
     seenKeys.add(key);
     visit(analysis.bodyOf(app), key, app.ruleName);
   }
+}
+
+/** Finds every alternative of every choice (`|`) reachable from `root`. */
+export function enumerateTargets(
+  grammar: GrammarLike,
+  analysis: HeightAnalysis,
+  root: PExpr
+): Target[] {
+  const targets: Target[] = [];
+  forEachReachable(analysis, root, (expr, ruleKey, ruleName) => {
+    if (kindOf(expr) !== 'Alt' || expr.terms.length < 2) return;
+    expr.terms.forEach((t: PExpr, index: number) => {
+      targets.push({
+        id: targets.length,
+        rule: ruleKey,
+        alternative: label(t),
+        builtIn: isBuiltInRule(grammar, ruleName),
+        characterRange: kindOf(t) === 'Range',
+        alt: expr,
+        index,
+      });
+    });
+  });
   return targets;
+}
+
+/**
+ * Finds the places reachable from `root` where the grammar imposes a
+ * constraint that a hand-written parser might get wrong, as mutation targets
+ * (see `Target`): every `e+` (at least one), and every `~e` (not e).
+ */
+export function enumerateMutationSites(
+  grammar: GrammarLike,
+  analysis: HeightAnalysis,
+  root: PExpr
+): Target[] {
+  const sites: Target[] = [];
+  const add = (
+    rule: string,
+    ruleName: string,
+    expr: PExpr,
+    label: string,
+    index: number,
+    mutation: Target['mutation']
+  ) =>
+    sites.push({
+      id: sites.length,
+      rule,
+      alternative: label,
+      builtIn: isBuiltInRule(grammar, ruleName),
+      characterRange: false,
+      alt: expr,
+      index,
+      mutation,
+    });
+  const inSeq = new Set<PExpr>();
+  forEachReachable(analysis, root, (expr, ruleKey, ruleName) => {
+    switch (kindOf(expr)) {
+      case 'Plus':
+        add(ruleKey, ruleName, expr, `${expr} (none)`, -1, 'emptyPlus');
+        break;
+      case 'Seq':
+        expr.factors.forEach((f: PExpr, j: number) => {
+          if (kindOf(f) !== 'Not') return;
+          inSeq.add(f);
+          add(ruleKey, ruleName, expr, `${f} (violated)`, j, 'violateNot');
+        });
+        break;
+      case 'Not':
+        // Lookaheads that aren't in a sequence (rare).
+        if (!inSeq.has(expr))
+          add(ruleKey, ruleName, expr, `${expr} (violated)`, -1, 'violateNot');
+        break;
+    }
+  });
+  return sites;
 }
 
 export interface CoverageSummary {

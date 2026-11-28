@@ -9,7 +9,11 @@ export type {ConformanceOptions} from './src/conformance.ts';
 export {Coverage} from './src/coverage.ts';
 export type {CoverageSummary} from './src/coverage.ts';
 export type {Target} from './src/analysis.ts';
-export {coveringSuite} from './src/coveringSuite.ts';
-export type {CoveringSuite, CoveringSuiteOptions} from './src/coveringSuite.ts';
+export {boundarySuite, coveringSuite} from './src/coveringSuite.ts';
+export type {
+  BoundarySuiteOptions,
+  CoveringSuite,
+  CoveringSuiteOptions,
+} from './src/coveringSuite.ts';
 export {corpusMutationArbitrary} from './src/corpus.ts';
 export type {CorpusMutationOptions} from './src/corpus.ts';

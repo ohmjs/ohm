@@ -73,6 +73,22 @@ test('boundary: generates identifiers that start with keywords, and glued tokens
   assert.ok(samples.some(s => /\d[+*/-]\d/.test(s)));
 });
 
+test('canonical trees: lookaheads, and empty nodes', () => {
+  const g = ohm.grammar(`
+    G {
+      Start = &(Item*) ListOf<Elem, ",">
+      Item = "a"
+      Elem = "a" -- a
+           | -- empty
+    }
+  `);
+  // Nothing from the lookahead; and the empty element is between the commas.
+  assert.deepEqual(referenceParser(g as any)('a,,a'), [
+    'Start',
+    ['NonemptyListOf', ['Elem_a', 'a'], ',', ['Elem_empty'], ',', ['Elem_a', 'a']],
+  ]);
+});
+
 test('canonical trees', () => {
   const parse = referenceParser(json as any);
   assert.deepEqual(parse('{"a": [1, true]}'), [

@@ -176,6 +176,21 @@ export interface Target {
   /** The choice expression (an Alt) and the index of the alternative. */
   readonly alt: PExpr;
   readonly index: number;
+  /**
+   * For a *mutation* target (see `boundarySuite`), how the expression `alt`
+   * is mutated, instead of choosing alternative `index`:
+   * - 'emptyPlus': `alt` is `e+`; generate zero repetitions.
+   * - 'violateNot': `alt` is a sequence whose factor `index` is `~e`; generate
+   *   `e` in place of the factor after it (or after it, if it's the last one).
+   *   (Or `alt` is `~e` on its own, and `index` is -1: generate `e`.)
+   */
+  readonly mutation?: 'emptyPlus' | 'violateNot';
+}
+
+/** The factors of a 'violateNot' mutation of `seq`, at index `j` (see `Target`). */
+export function violatedFactors(seq: PExpr, j: number): PExpr[] {
+  const fs: PExpr[] = seq.factors;
+  return [...fs.slice(0, j), fs[j].expr, ...fs.slice(j + 2)];
 }
 
 /**
@@ -197,6 +212,13 @@ export class TargetHeights extends FixpointHeights {
     return this.base.bodyOf(app);
   }
 
+  private mutatedHeight(): number {
+    const {alt, index, mutation} = this.target;
+    if (mutation === 'emptyPlus') return 0;
+    if (index === -1) return this.base.height(alt.expr);
+    return Math.max(0, ...violatedFactors(alt, index).map(f => this.base.height(f)));
+  }
+
   /** Height of a sequence whose j-th factor carries the target. */
   seqHeightVia(factors: PExpr[], j: number): number {
     return this.settled(() => this.seqVia(factors, j));
@@ -212,6 +234,7 @@ export class TargetHeights extends FixpointHeights {
   }
 
   protected heightOf(expr: PExpr, unit: boolean): number {
+    if (this.target.mutation && expr === this.target.alt) return this.mutatedHeight();
     switch (kindOf(expr)) {
       case 'Alt': {
         if (expr === this.target.alt) {

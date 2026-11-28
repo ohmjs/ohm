@@ -124,6 +124,26 @@ Minimal derivations naturally hit edge cases like empty repetitions: on the ES5
 grammar from before ohmjs/ohm#626, the suite alone finds the exponent bug
 (`0e+` was accepted).
 
+### `boundarySuite(grammar, options?)`
+
+Returns short inputs right at the boundary of the language, where
+hand-written parsers tend to go wrong. Most are invalid; the valid ones are
+unusual. It's built from the covering suite, with:
+
+- **mutated constraints**: zero repetitions for every `e+`, and `e` in place
+  of what follows for every `~e` (grammar-based mutation testing, e.g.
+  Offutt, Ammann & Liu 2006);
+- **whitespace variants**: a space replaced by a line break, a comment with
+  a line break, or nothing; and line breaks at token boundaries;
+- **word substitutions**: each word in the grammar (e.g. a keyword)
+  substituted for a token of each lexical rule, in each context;
+- **rejected derivations** for alternatives the covering suite couldn't make
+  valid.
+
+In an experiment with a hand-written ES5 parser (`experiments/es5-parser`),
+the boundary suite (about 8,200 inputs) caught 17 of 18 planted bugs; all the
+other checks together caught 7. See `experiments/es5-parser/LOG.md`.
+
 ### `corpusMutationArbitrary(grammar, corpus, options?)`
 
 Generates inputs by mutating a corpus of existing valid inputs, in the style
