@@ -14,6 +14,7 @@ import * as ohm from 'ohm-js-legacy';
 
 import {
   boundarySuite,
+  conformanceInputs,
   conformanceProperty,
   corpusMutationArbitrary,
   coveringSuite,
@@ -154,10 +155,15 @@ for (const [i, [desc, search, replace]] of MUTANTS.entries()) {
   fs.writeFileSync(file, parserSource.replace(search, replace));
   try {
     const {parse} = await import(pathToFileURL(file).href);
-    const agree = (s: string) => treesEqual(parse(s), reference(s));
+    // ACCEPT_ONLY=1 compares only whether each side accepts the input, not the trees.
+    const agree = process.env.ACCEPT_ONLY
+      ? (s: string) => (parse(s) === null) === (reference(s) === null)
+      : (s: string) => treesEqual(parse(s), reference(s));
     const bySuite = suite.find(s => !agree(s));
     const byBoundary = boundary.find(s => !agree(s));
-    const random = fc.check(conformanceProperty(es5 as any, parse), {seed: 1, numRuns});
+    const random = process.env.ACCEPT_ONLY
+      ? fc.check(fc.property(conformanceInputs(es5 as any), agree), {seed: 1, numRuns})
+      : fc.check(conformanceProperty(es5 as any, parse), {seed: 1, numRuns});
     const corpusRun = fc.check(fc.property(mutations, agree), {seed: 1, numRuns});
     const whole = agree(underscore);
     const show = (r: any) =>
