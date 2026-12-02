@@ -1,7 +1,8 @@
 import test from 'ava';
-import {dirname} from 'path';
+import fs from 'fs';
+import {dirname, join} from 'path';
 import requireFromString from 'require-from-string';
-import {fileURLToPath} from 'url';
+import {fileURLToPath, pathToFileURL} from 'url';
 
 import generateBundlesCommand from './index.js';
 
@@ -70,3 +71,38 @@ test('multiple grammars', t => {
   t.true(ns.G.match('G').succeeded());
   t.true(ns.G2.match('G2').succeeded());
 });
+
+for (const [pattern, selectGrammar, input] of [
+  ['arithmetic.ohm', grammar => grammar, '1+2'],
+  ['e/f/g.ohm', grammars => grammars.G2, 'G2'],
+]) {
+  test(`CommonJS bundle preserves a caller's result binding: ${pattern}`, t => {
+    const {filesToWrite} = generateBundles([pattern], baseOpts);
+    const source = `const result = 'caller';\n${filesToWrite[`${pattern}-bundle.js`]}\n` +
+      "if (result !== 'caller') throw new Error('caller binding changed');";
+    const grammar = selectGrammar(requireFromString(source));
+
+    t.true(grammar.match(input).succeeded());
+    t.false(grammar.match('not in the grammar').succeeded());
+  });
+
+  test(`ES module bundle preserves a caller's result binding: ${pattern}`, async t => {
+    const {filesToWrite} = generateBundles([pattern], {...baseOpts, esm: true});
+    const directory = fs.mkdtempSync(join(__dirname, 'generated-'));
+    const filename = join(directory, 'bundle.mjs');
+    fs.writeFileSync(filename,
+      `const result = 'caller';\n${filesToWrite[`${pattern}-bundle.js`]}\n` +
+      'export const callerResult = result;');
+
+    try {
+      const module = await import(pathToFileURL(filename).href);
+      const grammar = selectGrammar(module.default);
+
+      t.is(module.callerResult, 'caller');
+      t.true(grammar.match(input).succeeded());
+      t.false(grammar.match('not in the grammar').succeeded());
+    } finally {
+      fs.rmSync(directory, {recursive: true, force: true});
+    }
+  });
+}
