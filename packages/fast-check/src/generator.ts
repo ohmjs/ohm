@@ -164,7 +164,7 @@ export class GrammarGenerator {
 
   /**
    * An arbitrary producing derivations of `ruleName`. The derived strings are
-   * not necessarily valid (see `validOnly` in `grammarArbitrary`).
+   * not necessarily valid (see `validOnly` in `grammarArbitraryWith`).
    */
   ruleArbitrary(ruleName: string, extraDepth = DEFAULT_EXTRA_DEPTH): fc.Arbitrary<Frag> {
     const app = this.makeApply(ruleName);
@@ -569,9 +569,22 @@ function swapCase(c: string): string {
 /**
  * Returns a fast-check arbitrary that generates strings in the language
  * described by `grammar` (starting from `opts.startRule`, or the grammar's
- * default start rule).
+ * default start rule). Generation is coverage-guided (it targets every
+ * alternative in the grammar), and biased toward boundary cases.
  */
 export function grammarArbitrary(
+  grammar: GrammarLike,
+  opts: {startRule?: string} = {}
+): fc.Arbitrary<string> {
+  return grammarArbitraryWith(grammar, {
+    startRule: opts.startRule,
+    targeted: true,
+    boundary: true,
+  });
+}
+
+/** Like `grammarArbitrary`, with all of the (internal) options. */
+export function grammarArbitraryWith(
   grammar: GrammarLike,
   opts: GrammarArbitraryOptions = {}
 ): fc.Arbitrary<string> {

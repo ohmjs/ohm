@@ -7,7 +7,8 @@ import {fileURLToPath} from 'node:url';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
-import {grammarArbitrary, nearMissArbitrary} from '../index.ts';
+import {grammarArbitraryWith} from '../src/generator.ts';
+import {nearMissArbitrary} from '../src/nearMiss.ts';
 import {arith} from './fixtures/arith.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -21,14 +22,14 @@ const accepts = (g: any, startRule?: string) => (s: string) =>
   g.match(s, startRule ?? g.defaultStartRule).succeeded();
 
 function rawValidity(g: any, numRuns = 200) {
-  const samples = fc.sample(grammarArbitrary(g, {validOnly: false}), {numRuns, seed: 1});
+  const samples = fc.sample(grammarArbitraryWith(g, {validOnly: false}), {numRuns, seed: 1});
   return samples.filter(accepts(g)).length / samples.length;
 }
 
 test('generated strings are accepted by the grammar', () => {
   for (const g of [arith, json, csv, ohm.ohmGrammar, es5] as any[]) {
     const ok = accepts(g);
-    for (const s of fc.sample(grammarArbitrary(g), {numRuns: 50, seed: 42})) {
+    for (const s of fc.sample(grammarArbitraryWith(g), {numRuns: 50, seed: 42})) {
       assert.ok(ok(s), `${g.name}: ${JSON.stringify(s)}`);
     }
   }
@@ -51,7 +52,7 @@ test('case-insensitive terminals and parameterized rules', () => {
       Pair<a, b> = "<" a b ">"
     }
   `);
-  const samples = fc.sample(grammarArbitrary(g as any), {numRuns: 100, seed: 1});
+  const samples = fc.sample(grammarArbitraryWith(g as any), {numRuns: 100, seed: 1});
   const ok = accepts(g);
   assert.ok(samples.every(ok));
   // We should see a variety of casings, and lists of different lengths.
@@ -63,7 +64,7 @@ test('case-insensitive terminals and parameterized rules', () => {
 
 test('overrides', () => {
   const samples = fc.sample(
-    grammarArbitrary(arith as any, {
+    grammarArbitraryWith(arith as any, {
       overrides: {
         ident: fc.constantFrom('x', 'y'),
         number: fc.constantFrom('1', '2.5'),
@@ -78,7 +79,7 @@ test('overrides', () => {
 });
 
 test('startRule', () => {
-  const samples = fc.sample(grammarArbitrary(arith as any, {startRule: 'number'}), {
+  const samples = fc.sample(grammarArbitraryWith(arith as any, {startRule: 'number'}), {
     numRuns: 50,
     seed: 1,
   });
@@ -86,8 +87,8 @@ test('startRule', () => {
 });
 
 test('generation is deterministic for a given seed', () => {
-  const a = fc.sample(grammarArbitrary(es5 as any), {numRuns: 20, seed: 7});
-  const b = fc.sample(grammarArbitrary(es5 as any), {numRuns: 20, seed: 7});
+  const a = fc.sample(grammarArbitraryWith(es5 as any), {numRuns: 20, seed: 7});
+  const b = fc.sample(grammarArbitraryWith(es5 as any), {numRuns: 20, seed: 7});
   assert.deepEqual(a, b);
 });
 
@@ -100,7 +101,7 @@ test('terminates, with bounded size, on highly recursive grammars', () => {
     }
   `);
   for (const extraDepth of [0, 4, 8]) {
-    const samples = fc.sample(grammarArbitrary(g as any, {extraDepth}), {
+    const samples = fc.sample(grammarArbitraryWith(g as any, {extraDepth}), {
       numRuns: 100,
       seed: 1,
     });
@@ -112,12 +113,12 @@ test('terminates, with bounded size, on highly recursive grammars', () => {
 
 test('an error is thrown for rules without a finite derivation', () => {
   const g = ohm.grammar('G { Start = "a" Start }');
-  assert.throws(() => grammarArbitrary(g as any), /no finite derivation/);
+  assert.throws(() => grammarArbitraryWith(g as any), /no finite derivation/);
 });
 
 test('shrinking: removes spaces, and simplifies to the first alternative', () => {
   const out = fc.check(
-    fc.property(grammarArbitrary(arith as any), s => !s.includes('*')),
+    fc.property(grammarArbitraryWith(arith as any), s => !s.includes('*')),
     {seed: 1}
   );
   assert.ok(out.failed);
@@ -137,7 +138,9 @@ test('shrinking: hoists nested subtrees', () => {
     }
   };
   for (const seed of [1, 2, 3, 4, 5]) {
-    const out = fc.check(fc.property(grammarArbitrary(json as any), jsonParseAccepts), {seed});
+    const out = fc.check(fc.property(grammarArbitraryWith(json as any), jsonParseAccepts), {
+      seed,
+    });
     assert.ok(out.failed);
     assert.match(out.counterexample![0], /^"[\x00-\x1f]"$/);
   }

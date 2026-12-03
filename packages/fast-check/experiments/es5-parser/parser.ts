@@ -1,11 +1,17 @@
 // A hand-written recursive-descent parser for the Ohm ES5 grammar
-// (examples/ecmascript/src/es5.ohm), producing the same canonical trees as
-// `referenceParser` from @ohm-js/fast-check.
+// (examples/ecmascript/src/es5.ohm).
 //
 // Written as an experiment: what's it like to build a parser against an Ohm
 // grammar, using the grammar as the reference model? See LOG.md.
+//
+// It produces a concrete syntax tree, with the grammar's names for its nodes:
+// `[label, ...children]`, where the children are nodes, tokens like
+// `["identifier", "x"]`, and terminals like `"("`. (`spans.ts` converts it to
+// spans, for checking against the grammar.)
 
-import type {Tree} from '../../index.ts';
+export interface Tree extends Array<Tree | string> {
+  0: string;
+}
 
 type T = Tree | string;
 
@@ -1295,7 +1301,7 @@ class Parser {
   }
 }
 
-/** Parses an ES5 program. Returns its canonical tree, or null on a syntax error. */
+/** Parses an ES5 program. Returns its tree, or null on a syntax error. */
 export function parse(src: string): Tree | null {
   return new Parser(src).parseProgram();
 }

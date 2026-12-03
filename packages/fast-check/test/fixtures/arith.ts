@@ -3,8 +3,8 @@
 
 import * as ohm from 'ohm-js-legacy';
 
-import {referenceParser} from '../../index.ts';
-import type {Tree} from '../../index.ts';
+import {referenceSpans} from '../../index.ts';
+import type {Span} from '../../index.ts';
 
 export const arithSource = String.raw`
   Arith {
@@ -34,11 +34,8 @@ export const arithSource = String.raw`
 
 export const arith = ohm.grammar(arithSource);
 
-/**
- * Parse with the Ohm grammar, producing a canonical tree like
- * `["AddExp_plus", ["number", "1"], "+", ["ident", "x"]]`, or null on failure.
- */
-export const referenceParse = referenceParser(arith as any);
+/** The grammar's spans for an input, or null if it doesn't match. */
+export const referenceParse = referenceSpans(arith as any);
 
 export interface Bugs {
   /** Parse `a - b - c` as `a - (b - c)`. */
@@ -55,11 +52,19 @@ export interface Bugs {
 
 /**
  * A hand-written recursive descent parser for the same language — the kind of
- * thing you'd write (or have an AI agent write) for speed. It produces the
- * same canonical tree as `referenceParse`. Optionally with bugs.
+ * thing you'd write (or have an AI agent write) for speed. It returns the
+ * spans of the expressions it builds (or null if the input is invalid),
+ * using the grammar's names for them. Optionally with bugs.
  */
-export function fastParse(input: string, bugs: Bugs = {}): Tree | null {
+export function fastParse(input: string, bugs: Bugs = {}): Span[] | null {
   let pos = 0;
+  const spans: Span[] = [];
+  // The part of the input that a parsed expression covers.
+  type Ext = {start: number; end: number};
+  const node = (label: string, start: number, end: number): Ext => {
+    spans.push([label, start, end]);
+    return {start, end};
+  };
 
   const isSpace = (c: string) => c <= ' ';
   const isDigit = (c: string) => c >= '0' && c <= '9';
@@ -96,15 +101,15 @@ export function fastParse(input: string, bugs: Bugs = {}): Tree | null {
   };
   const atKeyword = () => keywordAt('let') || keywordAt('in');
 
-  const ident = (): Tree | null => {
+  const ident = (): Ext | null => {
     skip();
     if (atKeyword() || !isLetter(peekCp())) return null;
     const start = pos;
     while (pos < input.length && isAlnum(peekCp())) pos += peekCp().length;
-    return ['ident', input.slice(start, pos)];
+    return {start, end: pos};
   };
 
-  const number = (): Tree | null => {
+  const number = (): Ext | null => {
     skip();
     const start = pos;
     while (isDigit(peekChar())) pos++;
@@ -114,58 +119,73 @@ export function fastParse(input: string, bugs: Bugs = {}): Tree | null {
       pos++;
       while (isDigit(peekChar())) pos++;
     }
-    return ['number', input.slice(start, pos)];
+    return {start, end: pos};
   };
 
-  const pri = (): Tree => {
-    if (eat('(')) {
-      const e = exp();
-      expect(')');
-      return ['PriExp_paren', '(', e, ')'];
-    }
-    if (eat('-')) return ['PriExp_neg', '-', bugs.negBindsLoosely ? mul() : pri()];
+  const pri = (): Ext => {
     skip();
+    const start = pos;
+    if (eat('(')) {
+      exp();
+      expect(')');
+      return node('PriExp_paren', start, pos);
+    }
+    if (eat('-')) {
+      const e = bugs.negBindsLoosely ? mul() : pri();
+      return node('PriExp_neg', start, e.end);
+    }
     if (keywordAt('let')) {
       pos += 3;
-      const id = ident() ?? fail();
+      ident() ?? fail();
       expect('=');
-      const e1 = exp();
+      exp();
       skip();
       if (!keywordAt('in')) fail();
       pos += 2;
-      return ['PriExp_let', ['let', 'let'], id, '=', e1, ['in', 'in'], exp()];
+      return node('PriExp_let', start, exp().end);
     }
     return number() ?? ident() ?? fail();
   };
 
-  const mul = (): Tree => {
+  const mul = (): Ext => {
     let left = pri();
     for (;;) {
-      if (eat('*')) left = ['MulExp_times', left, '*', pri()];
-      else if (eat('/')) left = ['MulExp_div', left, '/', pri()];
+      if (eat('*')) left = node('MulExp_times', left.start, pri().end);
+      else if (eat('/')) left = node('MulExp_div', left.start, pri().end);
       else return left;
     }
   };
 
-  const add = (): Tree => {
+  const add = (): Ext => {
     let left = mul();
     for (;;) {
-      if (eat('+')) left = ['AddExp_plus', left, '+', mul()];
+      if (eat('+')) left = node('AddExp_plus', left.start, mul().end);
       else if (eat('-')) {
-        if (bugs.rightAssocMinus) return ['AddExp_minus', left, '-', add()];
-        left = ['AddExp_minus', left, '-', mul()];
+        if (bugs.rightAssocMinus) return node('AddExp_minus', left.start, add().end);
+        left = node('AddExp_minus', left.start, mul().end);
       } else return left;
     }
   };
 
-  const exp = (): Tree => add();
+  const exp = (): Ext => add();
 
   try {
-    const result = exp();
+    exp();
     skip();
-    return pos === input.length || bugs.ignoreTrailingInput ? result : null;
+    return pos === input.length || bugs.ignoreTrailingInput ? spans : null;
   } catch (e) {
     if (e instanceof ParseError) return null;
     throw e;
   }
 }
+
+/** The labels that `fastParse` reports. */
+export const OBSERVED = [
+  'AddExp_plus',
+  'AddExp_minus',
+  'MulExp_times',
+  'MulExp_div',
+  'PriExp_paren',
+  'PriExp_neg',
+  'PriExp_let',
+];

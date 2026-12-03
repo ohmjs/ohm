@@ -7,7 +7,9 @@ import {fileURLToPath} from 'node:url';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
-import {Coverage, grammarArbitrary, referenceParser} from '../index.ts';
+import {referenceSpans} from '../index.ts';
+import {Coverage} from '../src/coverage.ts';
+import {grammarArbitraryWith} from '../src/generator.ts';
 import {arith} from './fixtures/arith.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -17,7 +19,7 @@ const es5 = ohm.grammars(read('../../../examples/ecmascript/src/es5.ohm')).ES5;
 
 function coverageOf(g: any, opts: object, numRuns: number) {
   const coverage = new Coverage();
-  fc.sample(grammarArbitrary(g, {...opts, coverage}), {numRuns, seed: 1});
+  fc.sample(grammarArbitraryWith(g, {...opts, coverage}), {numRuns, seed: 1});
   return coverage;
 }
 
@@ -61,7 +63,7 @@ test('coverage: dead alternatives are never covered', () => {
 });
 
 test('boundary: generates identifiers that start with keywords, and glued tokens', () => {
-  const samples = fc.sample(grammarArbitrary(arith as any, {boundary: true}), {
+  const samples = fc.sample(grammarArbitraryWith(arith as any, {boundary: true}), {
     numRuns: 300,
     seed: 1,
   });
@@ -73,70 +75,49 @@ test('boundary: generates identifiers that start with keywords, and glued tokens
   assert.ok(samples.some(s => /\d[+*/-]\d/.test(s)));
 });
 
-test('canonical trees: lookaheads, and empty nodes', () => {
+test('spans', () => {
+  const spans = referenceSpans(json as any);
+  assert.deepEqual(spans('{"a": [1, true]}'), [
+    ['Object_nonEmpty', 0, 16],
+    ['Pair', 1, 15],
+    ['Array_nonEmpty', 6, 15],
+    ['True', 10, 14],
+  ]);
+  assert.equal(spans('{'), null);
+});
+
+test('spans: pass-throughs, lookaheads, and empty nodes', () => {
   const g = ohm.grammar(`
     G {
       Start = &(Item*) ListOf<Elem, ",">
       Item = "a"
-      Elem = "a" -- a
+      Elem = Item -- item
            | -- empty
     }
   `);
-  // Nothing from the lookahead; and the empty element is between the commas.
-  assert.deepEqual(referenceParser(g as any)('a,,a'), [
-    'Start',
-    ['NonemptyListOf', ['Elem_a', 'a'], ',', ['Elem_empty'], ',', ['Elem_a', 'a']],
+  // Nothing from the lookahead, so `Start` is a pass-through (as are
+  // `ListOf` and `Elem_item`); and the empty element is between the commas.
+  assert.deepEqual(referenceSpans(g as any)('a , ,a'), [
+    ['NonemptyListOf', 0, 6],
+    ['Item', 0, 1],
+    ['Elem_empty', 4, 4],
+    ['Item', 5, 6],
   ]);
 });
 
-test('canonical trees', () => {
-  const parse = referenceParser(json as any);
-  assert.deepEqual(parse('{"a": [1, true]}'), [
-    'Object_nonEmpty',
-    '{',
-    [
-      'Pair',
-      ['stringLiteral', '"a"'],
-      ':',
-      ['Array_nonEmpty', '[', ['numberLiteral', '1'], ',', ['True', 'true'], ']'],
-    ],
-    '}',
-  ]);
-  assert.equal(parse('{'), null);
-
+test('spans: tokens that are only whitespace are not part of a span', () => {
   const g = ohm.grammar(`
     G {
-      Start = ListOf<Item, ","> ";"
-      Item = Item ("+" | "-") digit -- op
-           | "-"* digit -- neg
-      Pairs = (Key ":" digit)*
-      Key = letter
+      Start = Stmt*
+      Stmt = word #sc
+      word = letter+
+      sc = " "* (";" | "\\n")
     }
   `);
-  const p = referenceParser(g as any);
-  assert.deepEqual(p('1+2-3, --4;'), [
-    'Start',
-    [
-      'NonemptyListOf',
-      [
-        'Item_op',
-        ['Item_op', ['Item_neg', ['digit', '1']], '+', ['digit', '2']],
-        '-',
-        ['digit', '3'],
-      ],
-      ',',
-      ['Item_neg', '-', '-', ['digit', '4']],
-    ],
-    ';',
-  ]);
-  // Children are in source order, even though Ohm stores iterations column by column.
-  assert.deepEqual(referenceParser(g as any, {startRule: 'Pairs'})('a:1 b:2'), [
-    'Pairs',
-    ['letter', 'a'],
-    ':',
-    ['digit', '1'],
-    ['letter', 'b'],
-    ':',
-    ['digit', '2'],
+  const input = 'ab\ncd ;\n';
+  assert.deepEqual(referenceSpans(g as any)(input), [
+    ['Start', 0, 7],
+    ['Stmt', 0, 2], // Not including the line break.
+    ['Stmt', 3, 7], // Including the semicolon.
   ]);
 });

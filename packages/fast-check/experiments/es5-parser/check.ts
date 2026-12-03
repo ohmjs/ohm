@@ -6,20 +6,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import * as acorn from 'acorn';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
-import {
-  boundarySuite,
-  conformanceProperty,
-  corpusMutationArbitrary,
-  coveringSuite,
-  formatTree,
-  referenceParser,
-  treesEqual,
-} from '../../index.ts';
-import {parse} from './parser.ts';
+import {conformanceProperty, referenceSpans} from '../../index.ts';
+import {conformanceExamples} from '../../src/conformance.ts';
+import {parseSpans} from './spans.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(
@@ -27,42 +19,30 @@ const src = fs.readFileSync(
   'utf-8'
 );
 const es5 = ohm.grammars(src).ES5;
-const reference = referenceParser(es5 as any);
 
-// 1. The covering suite: deterministic, minimal inputs for every alternative.
+// The parser builds a node for every syntactic rule, so observe all of them.
+export const OBSERVE = Object.keys(es5.rules).filter(r => /^[A-Z]/.test(r));
+const prop = conformanceProperty(es5 as any, parseSpans, {observe: OBSERVE});
+
+// 1. The examples: deterministic inputs that cover every alternative, and
+// probe the boundaries of the language.
 let t0 = Date.now();
-const {examples} = coveringSuite(es5 as any);
-const failures = examples.filter(s => !treesEqual(parse(s), reference(s)));
-console.log(
-  `Covering suite: ${failures.length}/${examples.length} failures (${Date.now() - t0}ms)`
-);
-for (const s of failures.slice(0, 5)) {
-  console.log(
-    `  ${JSON.stringify(s)}\n    expected: ${formatTree(reference(s))}\n    actual:   ${formatTree(parse(s))}`
-  );
-}
-if (failures.length > 0) process.exit(1);
-
-// 1b. The boundary suite: inputs that violate one constraint of the grammar.
+const examples = conformanceExamples(es5 as any).map(s => [s] as [string]);
+console.log(`${examples.length} examples (${Date.now() - t0}ms)`);
 t0 = Date.now();
-const boundary = boundarySuite(es5 as any);
-const boundaryFailures = boundary.filter(s => !treesEqual(parse(s), reference(s)));
-console.log(
-  `Boundary suite: ${boundaryFailures.length}/${boundary.length} failures (${Date.now() - t0}ms)`
-);
-for (const s of boundaryFailures.slice(0, 5)) {
-  console.log(
-    `  ${JSON.stringify(s)}\n    expected: ${formatTree(reference(s))}\n    actual:   ${formatTree(parse(s))}`
-  );
+const out = fc.check(prop, {examples, numRuns: examples.length});
+if (out.failed) {
+  console.log(`Examples: FAILED\n  ${out.errorInstance}`);
+  process.exit(1);
 }
-if (boundaryFailures.length > 0) process.exit(1);
+console.log(`Examples: passed (${Date.now() - t0}ms)`);
 
-// 2. Random conformance testing.
+// 2. Random inputs.
 const numRuns = Number(process.argv[2] ?? 1000);
 const numSeeds = Number(process.argv[3] ?? 5);
 for (let seed = 1; seed <= numSeeds; seed++) {
   t0 = Date.now();
-  const out = fc.check(conformanceProperty(es5 as any, parse), {seed, numRuns});
+  const out = fc.check(prop, {seed, numRuns});
   if (out.failed) {
     console.log(
       `seed ${seed}: FAILED after ${out.numRuns} runs (${Date.now() - t0}ms)\n  ${out.errorInstance}`
@@ -72,57 +52,18 @@ for (let seed = 1; seed <= numSeeds; seed++) {
   console.log(`seed ${seed}: ${numRuns} runs passed (${Date.now() - t0}ms)`);
 }
 
-// 3. Real code: underscore.js, and mutations of its statements.
+// 3. Real code: underscore.js.
 const underscore = fs.readFileSync(
   path.join(__dirname, '../../../../examples/ecmascript/src/testdata/underscore-1.0.0.js'),
   'utf-8'
 );
 t0 = Date.now();
-const expected = reference(underscore);
+const expected = referenceSpans(es5 as any)(underscore);
 const t1 = Date.now();
-const actual = parse(underscore);
+const actual = parseSpans(underscore);
 const t2 = Date.now();
+const key = (spans: unknown[] | null) => JSON.stringify(spans?.map(String).sort());
 console.log(
-  `underscore.js: ${treesEqual(actual, expected) ? 'same tree' : 'DIFFERENT TREES'}` +
-    ` (Ohm: ${t1 - t0}ms, parser.ts: ${t2 - t1}ms)`
+  `underscore.js: ${key(actual) === key(expected) ? 'same spans' : 'DIFFERENT SPANS'}` +
+    ` (${expected?.length} spans; Ohm: ${t1 - t0}ms, parser.ts: ${t2 - t1}ms)`
 );
-
-// Its statements, as a corpus. (Canonical trees have no source positions,
-// so we use acorn to find them.)
-const statements = new Set<string>();
-const visit = (n: any) => {
-  if (!n || typeof n.type !== 'string') return;
-  if (/Statement$|Declaration$/.test(n.type) && n.end - n.start < 1500) {
-    statements.add(underscore.slice(n.start, n.end));
-  }
-  for (const v of Object.values(n)) {
-    if (Array.isArray(v)) v.forEach(visit);
-    else if (v && typeof v === 'object') visit(v);
-  }
-};
-visit(acorn.parse(underscore, {ecmaVersion: 5}));
-const corpus = [...statements].filter(s => reference(s) !== null);
-const mutations = corpusMutationArbitrary(es5 as any, corpus, {maxMutations: 3});
-for (let seed = 1; seed <= numSeeds; seed++) {
-  t0 = Date.now();
-  const out = fc.check(
-    fc.property(mutations, s => {
-      const ok = treesEqual(parse(s), reference(s));
-      if (!ok) {
-        throw new Error(
-          `${JSON.stringify(s)}\n  expected: ${formatTree(reference(s))}\n  actual:   ${formatTree(parse(s))}`
-        );
-      }
-    }),
-    {seed, numRuns}
-  );
-  if (out.failed) {
-    console.log(
-      `corpus seed ${seed}: FAILED after ${out.numRuns} runs\n  ${out.errorInstance}`
-    );
-    process.exit(1);
-  }
-  console.log(
-    `corpus seed ${seed}: ${numRuns} mutations of ${corpus.length} statements passed (${Date.now() - t0}ms)`
-  );
-}

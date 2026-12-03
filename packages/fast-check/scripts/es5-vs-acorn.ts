@@ -1,7 +1,8 @@
 // Differential testing: the Ohm ES5 grammar vs. acorn (in ES5 mode).
 // Every disagreement is either a bug in the grammar, or in acorn.
 //
-// First checks the grammar's covering suite (deterministic), then fuzzes.
+// First checks the deterministic examples (see `conformanceExamples`), then
+// fuzzes.
 //
 // Usage: node scripts/es5-vs-acorn.ts [numSeeds]
 
@@ -13,7 +14,7 @@ import * as acorn from 'acorn';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
-import {conformanceInputs, coveringSuite} from '../index.ts';
+import {conformanceExamples, conformanceInputs} from '../src/conformance.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(
@@ -45,6 +46,8 @@ const EARLY_ERRORS = [
   'Label', // undefined or duplicate labels
   'Invalid Unicode escape', // escaped chars must be valid identifier chars
   'Escape sequence in keyword',
+  'Redefinition of property', // e.g. two getters with the same name
+  'regular expression flag', // invalid or duplicate flags
   ...(process.env.IGNORE ? process.env.IGNORE.split('|') : []),
 ];
 const isEarlyError = (s: string) => {
@@ -56,11 +59,13 @@ const isEarlyError = (s: string) => {
 const show = (s: string) =>
   JSON.stringify(s).replace(/[^\x21-\x7e]/gu, c => `\\u{${c.codePointAt(0)!.toString(16)}}`);
 
-const suite = coveringSuite(es5 as any).examples;
-const suiteFailures = suite.filter(
-  s => !ohmAccepts(s) || (!acornAccepts(s) && !isEarlyError(s))
-);
-console.log(`Covering suite: ${suite.length} examples, ${suiteFailures.length} disagreements`);
+const agree = (s: string) => {
+  const ohmOk = ohmAccepts(s);
+  return ohmOk === acornAccepts(s) || (ohmOk && isEarlyError(s));
+};
+const suite = conformanceExamples(es5 as any);
+const suiteFailures = suite.filter(s => !agree(s));
+console.log(`Examples: ${suite.length}, ${suiteFailures.length} disagreements`);
 for (const s of suiteFailures) console.log(`  ${show(s)}  (acorn: ${acornError(s)})`);
 
 const inputs = conformanceInputs(es5 as any, {maxIterations: 3});
@@ -68,14 +73,7 @@ const numSeeds = Number(process.argv[2] ?? 10);
 const found = new Map<string, string>();
 const firstSeed = Number(process.argv[3] ?? 1);
 for (let seed = firstSeed; seed < firstSeed + numSeeds; seed++) {
-  const out = fc.check(
-    fc.property(inputs, s => {
-      const ohmOk = ohmAccepts(s);
-      if (ohmOk === acornAccepts(s)) return true;
-      return ohmOk && isEarlyError(s);
-    }),
-    {seed, numRuns: 2000}
-  );
+  const out = fc.check(fc.property(inputs, agree), {seed, numRuns: 2000});
   if (!out.failed) continue;
   const cx = out.counterexample![0];
   if (found.has(cx)) continue;

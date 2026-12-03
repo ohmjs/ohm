@@ -6,9 +6,9 @@ import {enumerateMutationSites, isMinor} from './coverage.ts';
 import {GrammarGenerator, makeMatchPredicate} from './generator.ts';
 import {isSyntactic, makeApply} from './pexprs.ts';
 import type {GrammarLike} from './pexprs.ts';
-import {TreeParser} from './corpus.ts';
-import type {ParseNode} from './corpus.ts';
 import {grammarAlphabet} from './nearMiss.ts';
+import {TreeParser} from './spans.ts';
+import type {ParseNode} from './spans.ts';
 import {forEachMark, render} from './tree.ts';
 
 export interface CoveringSuiteOptions {
@@ -129,6 +129,8 @@ export interface BoundarySuiteOptions {
   attempts?: number;
   /** Seed for generation; the same seed gives the same suite. Default: 0. */
   seed?: number;
+  /** The covering suite to build on, if it's already been computed. */
+  covering?: CoveringSuite;
 }
 
 /**
@@ -185,7 +187,7 @@ export function boundarySuite(
     for (const s of best) examples.add(s);
   }
 
-  const covering = coveringSuite(grammar, {startRule, seed: opts.seed});
+  const covering = opts.covering ?? coveringSuite(grammar, {startRule, seed: opts.seed});
   for (const s of covering.rejected) examples.add(s);
 
   // Whitespace variants (only meaningful when spaces are skipped implicitly).
@@ -207,7 +209,7 @@ export function boundarySuite(
     const root = parser.parse(s);
     if (!root) continue;
     const visit = (node: ParseNode, parent: string) => {
-      if (node.rule !== '_terminal' && !isSyntactic(node.rule) && node.end > node.start) {
+      if (!isSyntactic(node.rule) && node.end > node.start) {
         for (const w of words) {
           const key = `${parent} ${node.rule} ${w}`;
           if (done.has(key) || s.slice(node.start, node.end) === w) continue;

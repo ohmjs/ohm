@@ -174,7 +174,7 @@ export interface CoverageSummary {
 
 /**
  * Tracks which alternatives were exercised by generated inputs. Pass one to
- * `grammarArbitrary` via the `coverage` option, run your tests, then call
+ * `grammarArbitraryWith` via the `coverage` option, run your tests, then call
  * `summary()` or `format()`.
  *
  * Note that this measures the derivations the generator *intended*; PEG
@@ -185,7 +185,7 @@ export class Coverage {
   private _targets: Target[] = [];
   private hits: number[] = [];
 
-  /** Called by `grammarArbitrary`. */
+  /** Called by `grammarArbitraryWith`. */
   attach(targets: Target[]) {
     this._targets = targets;
     this.hits = new Array(targets.length).fill(0);

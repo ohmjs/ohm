@@ -1,6 +1,6 @@
 // Mutation testing: how good are the library's checks at catching realistic
 // bugs in a hand-written parser? Plants one bug at a time in parser.ts, and
-// reports which checks catch it.
+// reports which checks catch it: with acceptance only, and with spans.
 //
 // Usage: node experiments/es5-parser/mutants.ts [numRuns]
 
@@ -8,19 +8,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-import * as acorn from 'acorn';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
-import {
-  boundarySuite,
-  conformanceInputs,
-  conformanceProperty,
-  corpusMutationArbitrary,
-  coveringSuite,
-  referenceParser,
-  treesEqual,
-} from '../../index.ts';
+import {conformanceProperty, referenceSpans} from '../../index.ts';
+import type {Span} from '../../index.ts';
+import {conformanceExamples} from '../../src/conformance.ts';
+import {parseSpans} from './spans.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(
@@ -28,7 +22,8 @@ const src = fs.readFileSync(
   'utf-8'
 );
 const es5 = ohm.grammars(src).ES5;
-const reference = referenceParser(es5 as any);
+const reference = referenceSpans(es5 as any);
+const observe = Object.keys(es5.rules).filter(r => /^[A-Z]/.test(r));
 const parserSource = fs.readFileSync(path.join(__dirname, 'parser.ts'), 'utf-8');
 
 // [description, search, replace]
@@ -126,61 +121,54 @@ const MUTANTS: [string, string, string][] = [
 ];
 
 const numRuns = Number(process.argv[2] ?? 500);
-const suite = coveringSuite(es5 as any).examples;
-const boundary = boundarySuite(es5 as any);
-
+const examples = conformanceExamples(es5 as any);
+const expected = new Map(examples.map(s => [s, reference(s)]));
 const underscore = fs.readFileSync(
   path.join(__dirname, '../../../../examples/ecmascript/src/testdata/underscore-1.0.0.js'),
   'utf-8'
 );
-const statements = new Set<string>();
-const visit = (n: any) => {
-  if (!n || typeof n.type !== 'string') return;
-  if (/Statement$|Declaration$/.test(n.type) && n.end - n.start < 1500) {
-    statements.add(underscore.slice(n.start, n.end));
-  }
-  for (const v of Object.values(n)) {
-    if (Array.isArray(v)) v.forEach(visit);
-    else if (v && typeof v === 'object') visit(v);
-  }
-};
-visit(acorn.parse(underscore, {ecmaVersion: 5}));
-const corpus = [...statements].filter(s => reference(s) !== null);
-const mutations = corpusMutationArbitrary(es5 as any, corpus, {maxMutations: 3});
+const key = (spans: Span[]) => JSON.stringify(spans.map(String).sort());
 
+const COLUMNS = ['examples', 'examples+spans', 'random', 'random+spans', 'underscore'];
 const results: string[][] = [];
 for (const [i, [desc, search, replace]] of MUTANTS.entries()) {
   if (!parserSource.includes(search)) throw new Error(`Mutant ${i} doesn't apply: ${desc}`);
   const file = path.join(__dirname, `.mutant-${i}.ts`);
   fs.writeFileSync(file, parserSource.replace(search, replace));
   try {
-    const {parse} = await import(pathToFileURL(file).href);
-    // ACCEPT_ONLY=1 compares only whether each side accepts the input, not the trees.
-    const agree = process.env.ACCEPT_ONLY
-      ? (s: string) => (parse(s) === null) === (reference(s) === null)
-      : (s: string) => treesEqual(parse(s), reference(s));
-    const bySuite = suite.find(s => !agree(s));
-    const byBoundary = boundary.find(s => !agree(s));
-    const random = process.env.ACCEPT_ONLY
-      ? fc.check(fc.property(conformanceInputs(es5 as any), agree), {seed: 1, numRuns})
-      : fc.check(conformanceProperty(es5 as any, parse), {seed: 1, numRuns});
-    const corpusRun = fc.check(fc.property(mutations, agree), {seed: 1, numRuns});
-    const whole = agree(underscore);
+    const mutant = await import(pathToFileURL(file).href);
+    const parse = (s: string) => parseSpans(s, mutant.parse);
+    // Whether the parser agrees with the grammar on `s` (with `exp` = the grammar's spans).
+    const agrees = (s: string, exp: Span[] | null, spans: boolean) => {
+      let act: Span[] | null;
+      try {
+        act = parse(s);
+      } catch {
+        return false;
+      }
+      if ((act === null) !== (exp === null)) return false;
+      return !spans || act === null || key(act) === key(exp!);
+    };
+    const firstFailure = (spans: boolean) =>
+      examples.find(s => !agrees(s, expected.get(s)!, spans));
+    const random = (spans: boolean) =>
+      fc.check(conformanceProperty(es5 as any, parse, {observe: spans ? observe : []}), {
+        seed: 1,
+        numRuns,
+      });
+    const q = (s: string | undefined) => (s !== undefined ? JSON.stringify(s) : '-');
     const show = (r: any) =>
       r.failed ? `run ${r.numRuns}: ${JSON.stringify(r.counterexample[0])}` : '-';
-    const q = (s: string | undefined) => (s !== undefined ? JSON.stringify(s) : '-');
-    results.push([
+    const row = [
       desc,
-      q(bySuite),
-      q(byBoundary),
-      show(random),
-      show(corpusRun),
-      whole ? '-' : 'yes',
-    ]);
-    const r = results.at(-1)!;
-    console.log(
-      `${desc}\n  suite: ${r[1]}\n  boundary: ${r[2]}\n  random: ${r[3]}\n  corpus: ${r[4]}\n  underscore.js: ${r[5]}`
-    );
+      q(firstFailure(false)),
+      q(firstFailure(true)),
+      show(random(false)),
+      show(random(true)),
+      agrees(underscore, reference(underscore), true) ? '-' : 'yes',
+    ];
+    results.push(row);
+    console.log(desc + COLUMNS.map((c, j) => `\n  ${c}: ${row[j + 1]}`).join(''));
   } finally {
     fs.unlinkSync(file);
   }
@@ -189,6 +177,8 @@ const caught = (col: number) => results.filter(r => r[col] !== '-').length;
 console.log('\nNot caught by anything:');
 for (const r of results) if (r.slice(1).every(c => c === '-')) console.log(`  ${r[0]}`);
 console.log(
-  `\nCaught (of ${results.length}): suite ${caught(1)}, boundary ${caught(2)}, random ${caught(3)}, corpus ${caught(4)}, underscore.js ${caught(5)}` +
-    `, any ${results.filter(r => r.slice(1).some(c => c !== '-')).length}`
+  `\nCaught (of ${results.length}): ` +
+    COLUMNS.map((c, j) => `${c} ${caught(j + 1)}`).join(', ') +
+    `; any without spans ${results.filter(r => [1, 3].some(j => r[j] !== '-')).length}` +
+    `; any ${results.filter(r => r.slice(1).some(c => c !== '-')).length}`
 );
