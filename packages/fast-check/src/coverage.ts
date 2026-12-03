@@ -1,8 +1,6 @@
 import type {HeightAnalysis, Target} from './analysis.ts';
 import {applyKey, kindOf} from './pexprs.ts';
 import type {GrammarLike, PExpr} from './pexprs.ts';
-import {forEachMark} from './tree.ts';
-import type {Frag} from './tree.ts';
 
 const BUILT_IN_RULE_NAMES = new Set([
   'alnum',
@@ -164,60 +162,4 @@ export function enumerateMutationSites(
     }
   });
   return sites;
-}
-
-export interface CoverageSummary {
-  total: number;
-  covered: number;
-  uncovered: Target[];
-}
-
-/**
- * Tracks which alternatives were exercised by generated inputs. Pass one to
- * `grammarArbitraryWith` via the `coverage` option, run your tests, then call
- * `summary()` or `format()`.
- *
- * Note that this measures the derivations the generator *intended*; PEG
- * semantics (e.g. ordered choice) mean that, occasionally, the grammar
- * parses an input differently.
- */
-export class Coverage {
-  private _targets: Target[] = [];
-  private hits: number[] = [];
-
-  /** Called by `grammarArbitraryWith`. */
-  attach(targets: Target[]) {
-    this._targets = targets;
-    this.hits = new Array(targets.length).fill(0);
-  }
-
-  get targets(): readonly Target[] {
-    return this._targets;
-  }
-
-  record(frag: Frag) {
-    forEachMark(frag, id => this.hits[id]++);
-  }
-
-  hitCount(target: Target): number {
-    return this.hits[target.id];
-  }
-
-  /**
-   * By default, alternatives in built-in rules and character ranges are
-   * left out (see `isMinor`); pass `includeAll: true` to include them.
-   */
-  summary({includeAll = false} = {}): CoverageSummary {
-    const ts = this._targets.filter(t => includeAll || !isMinor(t));
-    const uncovered = ts.filter(t => this.hits[t.id] === 0);
-    return {total: ts.length, covered: ts.length - uncovered.length, uncovered};
-  }
-
-  format(opts: {includeAll?: boolean} = {}): string {
-    const {total, covered, uncovered} = this.summary(opts);
-    const pct = total === 0 ? 100 : (100 * covered) / total;
-    const lines = [`Covered ${covered}/${total} alternatives (${pct.toFixed(1)}%)`];
-    for (const t of uncovered) lines.push(`  not covered: ${t.rule} → ${t.alternative}`);
-    return lines.join('\n');
-  }
 }

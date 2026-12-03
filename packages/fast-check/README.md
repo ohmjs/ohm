@@ -172,13 +172,22 @@ mutated, and inputs are generated from the mutated grammar.
 
 ## Case studies
 
-**A hand-written ES5 parser** (`experiments/es5-parser`), checked against
-`examples/ecmascript/src/es5.ohm`, with planted bugs to measure how good the
-checks are. See `experiments/es5-parser/LOG.md`.
+**A hand-written ES5 parser**, checked against
+`examples/ecmascript/src/es5.ohm` (observing every syntactic rule), with 18
+realistic bugs planted one at a time to measure how good the checks are:
 
-**The ES5 grammar vs. acorn** (`scripts/es5-vs-acorn.ts`), accepting and
-rejecting the same inputs, apart from early errors, which a context-free
-grammar isn't expected to catch. It found the bugs fixed in ohmjs/ohm#626.
+| Check                    | Acceptance only | With spans |
+| ------------------------ | --------------- | ---------- |
+| Examples (8,374 inputs)  | 14              | 17         |
+| Random inputs (500 runs) | 3               | 5          |
+
+The examples do most of the work: before the boundary inputs existed, all of
+the checks together caught 7. Spans add the bugs that accept exactly the
+right inputs, like right-associative commas.
+
+**The ES5 grammar vs. acorn**: checking that they accept and reject the same
+inputs, apart from early errors (which a context-free grammar isn't expected to
+catch), found the bugs fixed in ohmjs/ohm#626.
 
 ## Known limitations
 

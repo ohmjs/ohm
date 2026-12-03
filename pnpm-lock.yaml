@@ -217,9 +217,6 @@ importers:
 
   packages/fast-check:
     devDependencies:
-      acorn:
-        specifier: ^8.8.1
-        version: 8.15.0
       fast-check:
         specifier: ^4.2.0
         version: 4.2.0

@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import {HeightAnalysis, TargetHeights, violatedFactors} from './analysis.ts';
 import type {Target} from './analysis.ts';
 import {boundedFilter, lazy, preferShrinkingTo} from './combinators.ts';
-import {Coverage, enumerateTargets} from './coverage.ts';
+import {enumerateTargets} from './coverage.ts';
 import {
   applyKey,
   caseInsensitiveString,
@@ -13,7 +13,7 @@ import {
   makeApply,
 } from './pexprs.ts';
 import type {GrammarLike, PExpr} from './pexprs.ts';
-import {HoistingArbitrary, Mark, concat, render} from './tree.ts';
+import {HoistingArbitrary, Mark, concat, forEachMark, render} from './tree.ts';
 import type {Frag} from './tree.ts';
 
 export interface GrammarArbitraryOptions {
@@ -60,8 +60,12 @@ export interface GrammarArbitraryOptions {
    */
   targeted?: boolean;
 
-  /** Records which alternatives the generated inputs exercise. See `Coverage`. */
-  coverage?: Coverage;
+  /**
+   * Records which alternatives (targets) the generated inputs exercise: how
+   * many times each one was hit. (This measures the derivations the generator
+   * *intended*; occasionally, the grammar parses an input differently.)
+   */
+  coverage?: Map<Target, number>;
 
   /**
    * Boundary-biased generation. If true, generation also produces inputs
@@ -602,9 +606,11 @@ export function grammarArbitraryWith(
     );
   }
   const coverage = opts.coverage;
-  coverage?.attach(gen.targets);
+  const targets = coverage ? gen.targets : [];
+  for (const t of targets) coverage!.set(t, 0);
   const finish = (frag: Frag) => {
-    coverage?.record(frag);
+    if (coverage)
+      forEachMark(frag, id => coverage.set(targets[id], coverage.get(targets[id])! + 1));
     return render(frag);
   };
 
