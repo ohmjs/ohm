@@ -1,0 +1,202 @@
+# @ohm-js/fast-check (prototype)
+
+Use an [Ohm](https://ohmjs.org) grammar as an **executable specification**:
+the reference model that another implementation of the language, such as a
+fast, hand-written parser, is tested against. Built on
+[fast-check](https://fast-check.dev).
+
+```ts
+import * as ohm from 'ohm-js-legacy';
+import {assertConformance} from '@ohm-js/fast-check';
+
+const g = ohm.grammar(source);
+
+test('my parser accepts exactly the language of the grammar', () => {
+  // `myParser` returns null for invalid inputs.
+  assertConformance(g, input => myParser(input));
+});
+```
+
+That checks acceptance: `myParser` must reject exactly the inputs the grammar
+rejects. To also check the structure of what it parses, have it return
+**spans**, and list the labels to compare:
+
+```ts
+assertConformance(g, input => mySpans(myParser(input)), {
+  observe: ['AddExp_plus', 'AddExp_minus', 'MulExp_times'],
+});
+```
+
+When it fails, you get a minimal counterexample, and what's different:
+
+```
+Parser disagrees with the grammar on "a-b-c"
+  missing  AddExp_minus  0-3  "a-b"
+  extra    AddExp_minus  2-5  "b-c"
+```
+
+See `test/reference-model.test.ts` for a complete example, with planted bugs
+in a hand-written parser.
+
+## Spans
+
+A span is `[label, start, end]`: a syntactic construct, and the part of the
+input it covers. The label is a rule name, or a case name like `AddExp_plus`
+for an inline `-- plus` alternative. Spans are what the parser and the grammar
+must agree on, so they're independent of how either one represents its tree.
+
+The grammar produces a span for every application of a syntactic rule
+(uppercase), except:
+
+- **pass-throughs**: an application whose only child is another one, like
+  `AddExp = MulExp`. So `AddExp_plus` only appears where there's a `+`.
+- anything **inside a token** (an application of a lexical rule), or **inside
+  a lookahead**.
+
+A span runs from its first token to its last one, not counting tokens that are
+only whitespace (as defined by the grammar's `spaces` rule). E.g. in
+JavaScript, the line break that ends a statement isn't part of it, but a `;`
+is. This matches what most parsers record, including ESTree parsers like acorn.
+
+Only the observed labels are compared, as multisets: the parser can represent
+anything else however it likes, and doesn't need nodes for the grammar's
+helper rules. To check the parser against ESTree, map node types to labels in
+a walk over the AST, e.g. a `BinaryExpression` with operator `-` to
+`AddExp_minus`. (An n-ary node like `SequenceExpression` becomes nested spans,
+since the grammar nests it.)
+
+## API
+
+### `assertConformance(grammar, parse, options?)`
+
+Checks `parse` against the grammar, and throws on the first disagreement. On
+every input, `parse` must return null if and only if the grammar rejects it.
+With `observe`, it must return its spans when it accepts an input, and they
+must be the same as the grammar's, for the observed labels.
+
+It checks two kinds of input:
+
+1. **Examples**: a deterministic set (computed once per grammar, and cached).
+   Short valid inputs that together cover every alternative in the grammar,
+   and inputs at the boundary of the language. E.g. zero repetitions of each
+   `e+`, the excluded word of each `~e`, line breaks and comments between
+   tokens, and keywords in place of identifiers.
+2. **Random inputs**: valid inputs (see `grammarArbitrary`), and near misses
+   (valid inputs with a few small mutations, which are mostly invalid).
+
+The examples are the more effective of the two at finding bugs; random inputs
+find the ones that need combinations, like operator associativity.
+
+Options:
+
+- `startRule`: defaults to the grammar's default start rule.
+- `observe`: the labels whose spans to compare (default: none). An unknown
+  label, or a lexical rule, is an error.
+- Any of fast-check's parameters, e.g. `numRuns` (the number of random inputs;
+  default 100) or `seed`.
+
+Throwing from `parse` counts as a failure; return null to reject an input.
+
+### `conformanceProperty(grammar, parse, options?)`
+
+The same check as a fast-check property, with random inputs only. For use with
+your own fast-check setup (`fc.assert`, `@fast-check/vitest`, etc.).
+
+### `referenceSpans(grammar, options?)`
+
+Returns `(input) => Span[] | null`: the grammar's spans for an input, or null
+if it doesn't match. Useful to see what the grammar expects while writing a
+parser, or an adapter from its AST to spans.
+
+```ts
+referenceSpans(arith)('1 - 2 - 3');
+// [['AddExp_minus', 0, 9], ['AddExp_minus', 0, 5]]
+```
+
+### `grammarArbitrary(grammar, options?)`
+
+An `fc.Arbitrary<string>` of valid inputs, for testing anything that consumes
+the language. Generation is **coverage-guided**: half the inputs are each
+built to exercise one specific alternative, picked uniformly from all of the
+alternatives reachable from the start rule. It's also biased toward
+**boundary cases**: it sometimes glues tokens together (`a+1`), and generates
+tokens that start with an excluded word (`letter`, `in2`) or are a prefix of
+one (`le`).
+
+Inputs shrink using the grammar (see below), so counterexamples come out as a
+handful of tokens.
+
+## How it works
+
+**Generation.** Each parsing expression maps directly to a fast-check
+combinator: alternation to `fc.oneof`, repetition to `fc.array`, sequences to
+`fc.tuple`, and so on. In syntactic rules, whitespace is inserted before each
+token, as Ohm would skip it.
+
+**Termination and size.** A fixpoint analysis computes the minimum derivation
+height of every rule application. Generation runs with a depth budget and only
+picks alternatives that fit in the remaining budget, so it always terminates.
+_Unit productions_ (an alternative that is a single rule application, like
+`AddExp = MulExp`, including `-- case` alternatives) don't use up the budget.
+Long precedence chains like ES5's therefore don't eat the budget before
+reaching interesting structure.
+
+**Targeted generation.** For each target (an alternative of a choice), a
+second fixpoint analysis computes the min height of a derivation _that
+includes the target_. Generation then follows a feasible path to the target,
+choosing randomly among the options that can reach it.
+
+**Lookahead.** Lookaheads (`~e`, `&e`) don't consume input, so generation
+ignores them and leaves them to a final validity check. For typical grammars,
+more than 90% of raw derivations are valid.
+
+**Shrinking.** Values are derivation trees, not flat strings, so shrinking
+works at the level of the grammar: alternatives shrink toward the first
+(simplest) one, repetitions drop elements, whitespace shrinks to `""`, and a
+node can be replaced by a descendant that could appear in its place (e.g.
+`{"":{},"\n":{}}` shrinks to `"\n"`). Every shrink candidate goes through the
+validity check.
+
+**Examples.** The covering inputs are generated in the spirit of Purdom's
+sentence generator (Purdom, "A sentence generator for testing parsers", BIT
+1972): for each alternative not yet covered, deepest first, the shortest valid
+input from a few derivations that include it, as shallow as possible. The
+boundary inputs are derived from them, partly by grammar-based mutation
+testing (Offutt, Ammann & Liu, 2006): each `e+` and `~e` in the grammar is
+mutated, and inputs are generated from the mutated grammar.
+
+| Grammar       | Examples | Of which cover every alternative |
+| ------------- | -------- | -------------------------------- |
+| arith (tests) | 128      | 7                                |
+| ES5           | 8,374    | 185                              |
+
+## Case studies
+
+**A hand-written ES5 parser**, checked against
+`examples/ecmascript/src/es5.ohm` (observing every syntactic rule), with 18
+realistic bugs planted one at a time to measure how good the checks are:
+
+| Check                    | Acceptance only | With spans |
+| ------------------------ | --------------- | ---------- |
+| Examples (8,374 inputs)  | 14              | 17         |
+| Random inputs (500 runs) | 3               | 5          |
+
+The examples do most of the work: before the boundary inputs existed, all of
+the checks together caught 7. Spans add the bugs that accept exactly the
+right inputs, like right-associative commas.
+
+**The ES5 grammar vs. acorn**: checking that they accept and reject the same
+inputs, apart from early errors (which a context-free grammar isn't expected to
+catch), found the bugs fixed in ohmjs/ohm#626.
+
+## Known limitations
+
+- Spans (and so `assertConformance`, `conformanceProperty` and
+  `referenceSpans`) need a grammar from `ohm-js-legacy` (v17), or another
+  version with the same semantics API. That's the only version tested so far.
+- PEG-specific behavior that generation ignores (lookahead, ordered choice,
+  greedy repetition) is left to the validity check. It discards about 7% of
+  raw ES5 derivations, and about half for Ohm's own grammar.
+- Random generation only uses the characters the grammar mentions (and a few
+  others), so it won't find bugs in big character classes, like Unicode
+  letters. Check those exhaustively.

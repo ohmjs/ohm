@@ -1,0 +1,25 @@
+{
+  "name": "@ohm-js/fast-check",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Generate random inputs from an Ohm grammar, as fast-check arbitraries",
+  "keywords": ["ohm", "ohm-js", "fast-check", "property-based testing", "fuzzing"],
+  "license": "MIT",
+  "author": "Patrick Dubroy <pdubroy@gmail.com>",
+  "type": "module",
+  "main": "index.ts",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.ts'",
+    "build": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "fast-check": "^4.2.0"
+  },
+  "devDependencies": {
+    "fast-check": "^4.2.0",
+    "ohm-js-legacy": "workspace:^"
+  }
+}
