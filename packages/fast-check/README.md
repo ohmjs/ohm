@@ -104,8 +104,8 @@ is JSON. The first one describes the rest:
 ["[1",null]
 ```
 
-Building a corpus is deterministic, so a test can check that a saved one is up to
-date. A parser can still be wrong in ways that a fixed set of inputs doesn't
+Building a corpus is deterministic, except that a few of the most deeply nested inputs
+may come and go, depending on how much of the stack Ohm needs. A parser can still be wrong in ways that a fixed set of inputs doesn't
 show (especially if it was written to pass them), so also run `assertConformance`,
 with a different seed each time (the default).
 
@@ -290,7 +290,7 @@ an object literal, it uses `( { } )`.
 Trying every alternative of a rule in each place it's used is _context-dependent branch
 coverage_ (Lämmel, "Grammar testing", FASE 2001), and violating the constraints in
 the grammar is a form of grammar-based mutation testing (Offutt, Ammann & Liu,
-2006). There are 9,778 examples for ES5, which take about 4 seconds to generate.
+2006). There are about 9,770 examples for ES5, which take about 8 seconds to generate.
 
 ## Case studies
 
@@ -300,7 +300,7 @@ realistic bugs planted one at a time to measure how good the checks are:
 
 | Check                    | Acceptance only | With spans |
 | ------------------------ | --------------- | ---------- |
-| Examples (9,778 inputs)  | 14              | 17         |
+| Examples (9,769 inputs)  | 14              | 17         |
 | Random inputs (500 runs) | 3–6             | 5–9        |
 
 (The random inputs were tried with five seeds.) The examples do most of the work.

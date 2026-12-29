@@ -40,8 +40,8 @@ export interface CorpusOptions extends ReferenceOptions {
 
 /**
  * Builds a corpus from the inputs that `assertConformance` would use. It's
- * deterministic, so you can check that a saved one is up to date by building
- * it again.
+ * deterministic, except that a few of the most deeply nested inputs may come and
+ * go: they're left out if they're too deep for Ohm, which can vary slightly.
  *
  * Inputs with unpaired surrogates are left out, since they can't be
  * represented in UTF-8.

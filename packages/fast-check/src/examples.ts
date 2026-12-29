@@ -12,6 +12,9 @@ export const STRESS_LENGTHS = [7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129]
 /** How deep to nest (or how many times to repeat a left-recursive rule). */
 const STRESS_DEPTHS = [17, 33, 65, 129];
 
+/** We only use a depth if Ohm can match an input that's this many times deeper. */
+const DEPTH_MARGIN = 3;
+
 /** For variants of a repeated element: how many other elements come before it. */
 const MAX_OFFSET = 17;
 
@@ -147,8 +150,8 @@ export function grammarExamples(
     }
   };
 
-  // Inputs with the same kind of nesting, from the shallowest to the deepest.
-  const nested: string[][] = [];
+  // Each kind of nesting: a function that returns an input with a given depth.
+  const nested: ((depth: number) => string)[] = [];
   const seen = new Set<string>();
   const queue: Place[] = [];
   const placesByKey = new Map<string, Place[]>();
@@ -264,7 +267,7 @@ export function grammarExamples(
         if (left + right === '') break;
         const nest = (n: number) =>
           strip(outer.pre + left.repeat(n) + get(expr, false) + right.repeat(n) + outer.post);
-        nested.push(STRESS_DEPTHS.map(nest));
+        nested.push(nest);
         break;
       }
       // Nothing to do for `end`, `\p{...}`, and lookaheads.
@@ -309,10 +312,15 @@ export function grammarExamples(
       }
     }
   }
-  // Leave out inputs that Ohm can't parse itself, due to a stack overflow.
-  for (const group of nested) {
-    while (group.length > 0 && overflows(accepts, group.at(-1)!)) group.pop();
-    for (const s of group) inputs.add(s);
+  // Leave out inputs that are too deep for Ohm itself (a stack overflow), with a wide
+  // margin: building an AST can take more of the stack than matching, and how much is
+  // available for each call varies.
+  for (const nest of nested) {
+    const fits = (depth: number) => !overflows(accepts, nest(DEPTH_MARGIN * depth));
+    const max = [...STRESS_DEPTHS].reverse().find(fits) ?? 0;
+    for (const depth of STRESS_DEPTHS) {
+      if (depth <= max) inputs.add(nest(depth));
+    }
   }
   // Shortest first, since these aren't shrunk when one fails.
   return [...inputs].sort((a, b) => a.length - b.length);

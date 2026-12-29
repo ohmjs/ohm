@@ -119,13 +119,13 @@ test('grammarExamples: stress inputs', () => {
   assert.ok(valid.length > inputs.length * 0.8, `${valid.length} of ${inputs.length}`);
 });
 
-test('grammarExamples: leaves out inputs that Ohm itself overflows on', () => {
+test('grammarExamples: leaves out inputs that are too deep for Ohm, with a margin', () => {
   let limit = 0;
   const g: any = Object.create(json, {
     createSemantics: {value: undefined}, // It wouldn't work with our `match`.
     match: {
       value: (s: string, startRule: string) => {
-        if (/^(\[ ?){50}/.test(s)) {
+        if (/^(\[ ?){150}/.test(s)) {
           limit++;
           throw new RangeError('Maximum call stack size exceeded');
         }
@@ -136,7 +136,7 @@ test('grammarExamples: leaves out inputs that Ohm itself overflows on', () => {
   const inputs = grammarExamples(g);
   assert.ok(limit > 0);
   assert.ok(inputs.some(s => /^(\[ ?){33}/.test(s)));
-  assert.ok(!inputs.some(s => /^(\[ ?){50}/.test(s)));
+  assert.ok(!inputs.some(s => /^(\[ ?){65}/.test(s)));
 });
 
 test('assertConformance: the examples alone catch bugs in optimisations', () => {
