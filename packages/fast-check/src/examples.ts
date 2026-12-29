@@ -3,6 +3,8 @@ import {grammarAlphabet} from './nearMiss.ts';
 import {applyKey, isSyntactic, kindOf, makeApply} from './pexprs.ts';
 import type {GrammarLike, PExpr} from './pexprs.ts';
 import {ShortestStrings, firstMatch} from './shortest.ts';
+import {canParseTrees, treeParser} from './spans.ts';
+import type {ParseNode} from './spans.ts';
 
 /** Lengths on either side of the sizes that chunks, buffers, and stacks tend to have. */
 export const STRESS_LENGTHS = [7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129];
@@ -34,8 +36,55 @@ const isWord = (s: unknown) => typeof s === 'string' && /^[\p{L}_$][\p{L}\p{N}_$
 /** Where a rule was applied: what comes before and after it, in a short input. */
 interface Context {
   key: string;
+  /** Whether the rule is syntactic. */
+  syn: boolean;
   pre: string;
   post: string;
+}
+
+/** A rule application, in a context where we could visit it. */
+interface Place {
+  app: PExpr;
+  context: Context;
+  /** The contexts of the rules that this one is nested in. */
+  path: Context[];
+}
+
+/**
+ * The length of a place's context. Inside a token, it's that of the token's context, since
+ * a longer token isn't any worse: e.g. `1.0e0` makes a better test of digits than `1`.
+ */
+const lengthOf = ({context, path}: Place) => {
+  const {pre, post} = path.find(c => !c.syn) ?? context;
+  return pre.length + post.length;
+};
+
+/** Removes and returns the place with the shortest context (the first one, if there's a tie). */
+function takeShortest(places: Place[]): Place {
+  let best = 0;
+  places.forEach((p, i) => {
+    if (lengthOf(p) < lengthOf(places[best])) best = i;
+  });
+  return places.splice(best, 1)[0];
+}
+
+/**
+ * Other contexts for a place, shortest first. They come from moving one of the rules that
+ * it's nested in to another place where that rule appears.
+ */
+function otherPlaces({app, context, path}: Place, placesByKey: Map<string, Place[]>): Place[] {
+  const ans: Place[] = [];
+  path.forEach((from, i) => {
+    for (const {context: to, path: outer} of placesByKey.get(from.key)!) {
+      const move = (c: Context): Context => ({
+        ...c,
+        pre: to.pre + c.pre.slice(from.pre.length),
+        post: c.post.slice(0, c.post.length - from.post.length) + to.post,
+      });
+      ans.push({app, context: move(context), path: [...outer, ...path.slice(i).map(move)]});
+    }
+  });
+  return ans.sort((a, b) => lengthOf(a) - lengthOf(b));
 }
 
 /**
@@ -60,8 +109,8 @@ interface Context {
  *   aren't ASCII; and near misses, like `trux` for `true`, or `g` for a hex digit.
  *
  * Whether an input is valid doesn't matter, since the grammar is the judge of
- * that. But contexts are valid where possible, so that whatever's wrong with an
- * input is in the place that's being varied.
+ * that. But it uses the shortest context where a rule is really used, if there is one, so
+ * that whatever's wrong with an input is in the place that's being varied.
  */
 export function grammarExamples(
   grammar: GrammarLike,
@@ -101,20 +150,39 @@ export function grammarExamples(
   // Inputs with the same kind of nesting, from the shallowest to the deepest.
   const nested: string[][] = [];
   const seen = new Set<string>();
-  // Rules for which the first context we found isn't valid.
-  const invalid: {app: PExpr; context: Context; path: Context[]}[] = [];
-
-  const visitRule = (app: PExpr, context: Context, path: Context[]) => {
-    seen.add(context.key);
-    const syn = isSyntactic(app.ruleName);
-    visit(shortest.bodyOf(app), context.pre, context.post, syn, [...path, context]);
+  const queue: Place[] = [];
+  const placesByKey = new Map<string, Place[]>();
+  const addPlace = (place: Place) => {
+    const {key} = place.context;
+    if (!placesByKey.has(key)) placesByKey.set(key, []);
+    placesByKey.get(key)!.push(place);
+    if (!seen.has(key)) queue.push(place);
   };
 
-  const visitApply = (app: PExpr, pre: string, post: string, path: Context[]) => {
-    const context = {key: applyKey(app), pre, post};
-    if (seen.has(context.key)) return;
-    if (accepts(strip(pre + get(app, false) + post))) visitRule(app, context, path);
-    else invalid.push({app, context, path});
+  /**
+   * Is the rule really used there? The grammar may reject the input, or parse it in
+   * another way: e.g. in JavaScript, `{ }` is a block, not an object literal.
+   */
+  const parse = canParseTrees(grammar) ? treeParser(grammar, startRule) : undefined;
+  const isUsed = ({app, context, path}: Place): boolean => {
+    const {pre, post} = context;
+    const input = strip(pre + get(app, false) + post);
+    // Parse trees don't include what's inside a token.
+    const outer = path.at(-1);
+    const inToken = outer !== undefined && !outer.syn;
+    if (!parse || inToken) return accepts(input);
+    const content = get(app, false);
+    const end = input.length - post.length;
+    const start = end - content.length;
+    // Its node starts after any space. (And ends there too, if there's nothing else.)
+    const isNear = (i: number, pos: number) => i >= pos && i <= pos + gap.length;
+    const isThere = (n: ParseNode): boolean =>
+      (n.rule === app.ruleName &&
+        isNear(n.start, start) &&
+        (n.end === end || (content === '' && isNear(n.end, end)))) ||
+      n.children.some(isThere);
+    const root = parse(input);
+    return root !== null && isThere(root);
   };
 
   const visit = (expr: PExpr, pre: string, post: string, syn: boolean, path: Context[]) => {
@@ -179,18 +247,17 @@ export function grammarExamples(
           for (const w of words) emit(pre + gap + w + post);
         }
         const key = applyKey(expr);
-        if (syn && seen.has(key)) {
-          // We've been here before, but its alternatives may interact with this context.
+        if (syn) {
+          // We only visit a rule once, but its alternatives may interact with this context.
           const body = shortest.bodyOf(expr);
           const bodySyn = isSyntactic(expr.ruleName);
           const terms = kindOf(body) === 'Alt' ? withoutMinorRanges(body.terms) : [];
           for (const t of terms) emit(before + get(t, bodySyn) + post);
         }
         const outer = path.find(c => c.key === key);
-        if (!outer) {
-          visitApply(expr, before, post, path);
-          break;
-        }
+        const context = {key, syn: isSyntactic(expr.ruleName), pre: before, post};
+        addPlace({app: expr, context, path});
+        if (!outer) break;
         // Recursion: repeat what's around the inner application, inside the outer one.
         const left = before.slice(outer.pre.length);
         const right = post.slice(0, post.length - outer.post.length);
@@ -205,10 +272,33 @@ export function grammarExamples(
   };
 
   emitTypical('', get(start, false), '');
-  visitApply(start, '', '', []);
-  // For rules that never appeared in a valid context, an invalid one will do.
-  for (const {app, context, path} of invalid) {
-    if (!seen.has(context.key)) visitRule(app, context, path);
+  const syn = isSyntactic(startRule);
+  addPlace({app: start, context: {key: applyKey(start), syn, pre: '', post: ''}, path: []});
+  // Visit each rule in the shortest context where it's really used. If it isn't used in
+  // any of the contexts we've come across, look for another one. If that fails too, any
+  // context will do.
+  const unused: Place[] = [];
+  const hopeless: Place[] = [];
+  for (;;) {
+    const places = [queue, unused, hopeless].find(ps => ps.length > 0);
+    if (!places) break;
+    let place = takeShortest(places);
+    if (seen.has(place.context.key)) continue;
+    if (places === queue && !isUsed(place)) {
+      unused.push(place);
+      continue;
+    }
+    if (places === unused) {
+      const other = otherPlaces(place, placesByKey).find(isUsed);
+      if (!other) {
+        hopeless.push(place);
+        continue;
+      }
+      place = other;
+    }
+    const {app, context, path} = place;
+    seen.add(context.key);
+    visit(shortest.bodyOf(app), context.pre, context.post, context.syn, [...path, context]);
   }
   if (isSyntactic(startRule)) {
     const input = get(start, false);

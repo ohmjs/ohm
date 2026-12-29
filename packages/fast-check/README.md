@@ -283,11 +283,14 @@ validity check.
 
 **Examples.** These don't use the random generator. A single walk over the grammar
 keeps track of a short context for each place in it: what goes before and after, to
-make a complete input. Then it varies what's in that place. Trying every
-alternative of a rule in each place it's used is _context-dependent branch
+make a complete input. Then it varies what's in that place. It uses the shortest
+context where a rule is really used: in JavaScript, `{ }` on its own is a block, so for
+an object literal, it uses `( { } )`.
+
+Trying every alternative of a rule in each place it's used is _context-dependent branch
 coverage_ (Lämmel, "Grammar testing", FASE 2001), and violating the constraints in
 the grammar is a form of grammar-based mutation testing (Offutt, Ammann & Liu,
-2006). There are 10,923 examples for ES5, which take about 3 seconds to generate.
+2006). There are 9,778 examples for ES5, which take about 4 seconds to generate.
 
 ## Case studies
 
@@ -297,7 +300,7 @@ realistic bugs planted one at a time to measure how good the checks are:
 
 | Check                    | Acceptance only | With spans |
 | ------------------------ | --------------- | ---------- |
-| Examples (10,923 inputs) | 14              | 17         |
+| Examples (9,778 inputs)  | 14              | 17         |
 | Random inputs (500 runs) | 3–6             | 5–9        |
 
 (The random inputs were tried with five seeds.) The examples do most of the work.

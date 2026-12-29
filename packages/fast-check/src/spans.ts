@@ -8,16 +8,21 @@ import type {GrammarLike, PExpr} from './pexprs.ts';
  */
 export type Span = [label: string, start: number, end: number];
 
+/** Whether `treeParser` supports this version of Ohm. */
+export function canParseTrees(grammar: GrammarLike): boolean {
+  return typeof (grammar as any).createSemantics === 'function';
+}
+
 function requireV17(grammar: GrammarLike, what: string): any {
   const g: any = grammar;
-  if (typeof g.createSemantics !== 'function') {
+  if (!canParseTrees(grammar)) {
     throw new Error(`${what} requires an Ohm grammar with createSemantics()`);
   }
   return g;
 }
 
 /** A node in Ohm's parse tree: a rule application or a terminal, spanning [start, end). */
-interface ParseNode {
+export interface ParseNode {
   /** The rule that was applied (without its arguments), or undefined for a terminal. */
   rule: string | undefined;
   start: number;
@@ -107,7 +112,7 @@ function consumed(expr: PExpr, nodes: any[], pos: number): Consumed | null {
  * Returns a function that parses an input with the grammar, and returns the
  * root of its parse tree, or null if the input doesn't match.
  */
-function treeParser(
+export function treeParser(
   grammar: GrammarLike,
   startRule: string
 ): (input: string) => ParseNode | null {

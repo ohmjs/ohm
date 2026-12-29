@@ -43,6 +43,31 @@ test('grammarExamples: every alternative, everywhere a rule is used', () => {
   );
 });
 
+test('grammarExamples: finds a context where each rule is really used', () => {
+  // Like in JavaScript: `{ }` is a block, unless it's e.g. in parentheses. And the
+  // first place where `Exp` appears is an unusual one.
+  const g = ohm.grammar(`
+    G {
+      Start = Block | Long | Exp
+      Long = "assign" Exp "to" Exp
+      Block = "{" "}"
+      Exp = "(" Exp ")" -- paren
+          | Object
+          | "x"
+      Object = "{" ListOf<Pair, ","> "}"
+      Pair = "a" ":" Exp
+    }
+  `);
+  const examples = grammarExamples(g as any);
+  const valid = examples.filter(s => g.match(s).succeeded());
+  assert.ok(valid.includes('( { a : x , a : x } )') || valid.includes('{ a : x , a : x }'));
+  // Contexts are short.
+  assert.ok(valid.includes('( x )'));
+  // `{ }` as an object.
+  const spans = valid.flatMap(s => referenceSpans(g as any)(s) ?? []);
+  assert.ok(spans.some(([label, start, end]) => label === 'Object' && end - start === 3));
+});
+
 test('grammarExamples: zero repetitions, violated lookaheads, and line breaks', () => {
   const g = ohm.grammar(`
     G {
@@ -97,6 +122,7 @@ test('grammarExamples: stress inputs', () => {
 test('grammarExamples: leaves out inputs that Ohm itself overflows on', () => {
   let limit = 0;
   const g: any = Object.create(json, {
+    createSemantics: {value: undefined}, // It wouldn't work with our `match`.
     match: {
       value: (s: string, startRule: string) => {
         if (/^(\[ ?){50}/.test(s)) {
