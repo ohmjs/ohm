@@ -9,8 +9,6 @@ import {
 } from './pexprs.ts';
 import type {GrammarLike, PExpr} from './pexprs.ts';
 import {ShortestStrings, firstMatch} from './shortest.ts';
-import {canParseTrees, treeParser} from './spans.ts';
-import type {ParseNode} from './spans.ts';
 
 /** Lengths on either side of the sizes that chunks, buffers, and stacks tend to have. */
 export const STRESS_LENGTHS = [7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129];
@@ -208,11 +206,11 @@ function walk(grammar: GrammarLike, startRule: string) {
    * Is the rule really used there? The grammar may reject the input, or parse it in
    * another way: e.g. in JavaScript, `{ }` is a block, not an object literal.
    */
-  const parse = canParseTrees(grammar) ? treeParser(grammar, startRule) : undefined;
+  const parse = applicationsFinder(grammar, startRule);
   const isUsed = ({app, context, path}: Place): boolean => {
     const {pre, post} = context;
     const input = strip(pre + get(app, false) + post);
-    // Parse trees don't include what's inside a token.
+    // We only look for applications that aren't inside a token.
     const outer = path.at(-1);
     const inToken = outer !== undefined && !outer.syn;
     if (!parse || inToken) return accepts(input);
@@ -221,13 +219,12 @@ function walk(grammar: GrammarLike, startRule: string) {
     const start = end - content.length;
     // Its node starts after any space. (And ends there too, if there's nothing else.)
     const isNear = (i: number, pos: number) => i >= pos && i <= pos + gap.length;
-    const isThere = (n: ParseNode): boolean =>
-      (n.rule === app.ruleName &&
-        isNear(n.start, start) &&
-        (n.end === end || (content === '' && isNear(n.end, end)))) ||
-      n.children.some(isThere);
-    const root = parse(input);
-    return root !== null && isThere(root);
+    return !!parse(input)?.some(
+      a =>
+        a.rule === app.ruleName &&
+        isNear(a.start, start) &&
+        (a.end === end || (content === '' && isNear(a.end, end)))
+    );
   };
 
   const visit = (expr: PExpr, pre: string, post: string, syn: boolean, path: Context[]) => {
@@ -356,6 +353,39 @@ function walk(grammar: GrammarLike, startRule: string) {
     }
   }
   return {inputs, nested, alternatives};
+}
+
+/** An application of a rule in a parse, and the part of the input that it matched. */
+interface Application {
+  rule: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Returns a function that parses an input, and returns every rule application in the
+ * parse tree, except for those inside a token; or null if the input doesn't match.
+ */
+export function applicationsFinder(
+  grammar: GrammarLike,
+  startRule: string
+): ((input: string) => Application[] | null) | undefined {
+  const g: any = grammar;
+  if (typeof g.createSemantics !== 'function') return undefined;
+  const all = (nodes: any[]): Application[] => nodes.flatMap(n => n.applications());
+  const semantics = g.createSemantics().addOperation('applications', {
+    _nonterminal(this: any, ...children: any[]) {
+      const {startIdx: start, endIdx: end} = this.source;
+      const app = {rule: this.ctorName, start, end};
+      return isSyntactic(app.rule) ? [app, ...all(children)] : [app];
+    },
+    _iter: (...children: any[]) => all(children),
+    _terminal: () => [],
+  });
+  return input => {
+    const m = g.match(input, startRule);
+    return m.succeeded() ? semantics(m).applications() : null;
+  };
 }
 
 function overflows(accepts: (s: string) => boolean, input: string): boolean {

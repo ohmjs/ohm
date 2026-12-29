@@ -4,7 +4,6 @@ import test from 'node:test';
 import fc from 'fast-check';
 
 import {assertConformance, conformanceProperty} from '../index.ts';
-import {arith, fastParse, OBSERVED} from './fixtures/arith.ts';
 import {fastJson} from './fixtures/fastJson.ts';
 import {json, toAST} from './fixtures/json.ts';
 
@@ -57,10 +56,6 @@ test('toAST: only JSON values are allowed', () => {
   assert.equal(
     check('1', () => ({a: 1, c: undefined}), reference),
     undefined
-  );
-  assert.throws(
-    () => conformanceProperty(arith as any, fastParse, {toAST, observe: OBSERVED}),
-    /can't be used together/
   );
 });
 

@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
+import {applicationsFinder} from '../src/examples.ts';
 import {grammarArbitraryWith} from '../src/generator.ts';
 import {nearMissArbitrary} from '../src/nearMiss.ts';
 import {arith} from './fixtures/arith.ts';
@@ -180,4 +181,27 @@ test('nearMissArbitrary produces mostly-invalid inputs', () => {
   const invalid = samples.filter(s => !ok(s)).length;
   assert.ok(invalid / samples.length > 0.5, `${invalid} / ${samples.length}`);
   assert.ok(invalid < samples.length);
+});
+
+test('every alternative has a fair chance of coming up', () => {
+  const rules = (opts: object) => {
+    const inputs = fc.sample(grammarArbitraryWith(es5, opts), {numRuns: 300, seed: 1});
+    const parse = applicationsFinder(es5 as any, 'Program')!;
+    return new Set(inputs.flatMap(s => parse(s)!.map(a => a.rule)));
+  };
+  const [random, inContext] = [rules({}), rules({inContext: true})];
+  assert.ok(inContext.size > random.size * 1.3, `${inContext.size} vs ${random.size}`);
+});
+
+test('boundary: generates identifiers that start with keywords, and glued tokens', () => {
+  const samples = fc.sample(grammarArbitraryWith(arith as any, {boundary: true}), {
+    numRuns: 300,
+    seed: 1,
+  });
+  const ok = (s: string) => arith.match(s).succeeded();
+  assert.ok(samples.every(ok));
+  assert.ok(
+    samples.some(s => /(^|[^\p{L}])(let|in)[\p{L}\d]/u.test(s.replace(/let \S+ =|in /g, '')))
+  );
+  assert.ok(samples.some(s => /\d[+*/-]\d/.test(s)));
 });

@@ -6,16 +6,15 @@ import test from 'node:test';
 
 import fc from 'fast-check';
 
-import {assertConformance, conformanceProperty, referenceSpans} from '../index.ts';
+import {assertConformance, conformanceProperty} from '../index.ts';
 import {conformanceExamples} from '../src/conformance.ts';
-import {arith, fastParse, OBSERVED} from './fixtures/arith.ts';
+import {arith, fastParse, toAST} from './fixtures/arith.ts';
 import type {Bugs} from './fixtures/arith.ts';
 
 // Random inputs only.
-function check(bugs: Bugs, opts: {observe?: string[]; seed?: number} = {}) {
-  const prop = conformanceProperty(arith as any, s => fastParse(s, bugs), {
-    observe: opts.observe ?? OBSERVED,
-  });
+function check(bugs: Bugs, opts: {acceptance?: boolean; seed?: number} = {}) {
+  const parse = (s: string) => fastParse(s, bugs);
+  const prop = conformanceProperty(arith as any, parse, opts.acceptance ? {} : {toAST});
   return fc.check(prop, {seed: opts.seed ?? 1, numRuns: 1000});
 }
 const counterexample = (bugs: Bugs, opts = {}) => {
@@ -24,7 +23,7 @@ const counterexample = (bugs: Bugs, opts = {}) => {
 };
 
 test('the correct parser conforms to the grammar', () => {
-  assertConformance(arith as any, fastParse, {observe: OBSERVED, numRuns: 1000});
+  assertConformance(arith as any, fastParse, {toAST, numRuns: 1000});
   assertConformance(arith as any, fastParse);
 });
 
@@ -44,16 +43,6 @@ test('assertConformance runs all of the examples, then random inputs', () => {
   );
 });
 
-test('spans', () => {
-  assert.deepEqual(referenceSpans(arith as any)('let x = 1 in -(x - 2) * y'), [
-    ['PriExp_let', 0, 25],
-    ['MulExp_times', 13, 25],
-    ['PriExp_neg', 13, 21],
-    ['PriExp_paren', 14, 21],
-    ['AddExp_minus', 15, 20],
-  ]);
-});
-
 test('bug: right-associative subtraction', () => {
   assert.match(counterexample({rightAssocMinus: true})!, /^\w+-\w+[-+]\w+$/);
 });
@@ -64,7 +53,7 @@ test('bug: rejecting leading zeros', () => {
 
 test('bug: not checking for end of input', () => {
   const cx = counterexample({ignoreTrailingInput: true})!;
-  assert.equal(referenceSpans(arith as any)(cx), null);
+  assert.ok(arith.match(cx).failed());
   assert.ok(cx.length <= 3, JSON.stringify(cx));
 });
 
@@ -72,21 +61,25 @@ test('bug: identifiers that start with a keyword (needs boundary bias)', () => {
   assert.match(counterexample({keywordPrefix: true})!, /^(let|in)\w+$/);
 });
 
-test('bug: wrong precedence for negation (needs spans)', () => {
+test('bug: wrong precedence for negation (needs ASTs)', () => {
   // The buggy parser accepts exactly the same inputs as the grammar...
   const bugs = {negBindsLoosely: true};
-  assert.equal(check(bugs, {observe: []}).failed, false);
+  assert.equal(check(bugs, {acceptance: true}).failed, false);
   // ...but builds the wrong tree.
   assert.match(counterexample(bugs, {seed: 2})!, /^-\w+[*/]\w+$/);
 });
 
 test('the examples catch most of the bugs, but not wrong precedence', () => {
-  const caught = (bugs: Bugs) =>
-    conformanceExamples(arith as any).some(s => {
-      const expected = referenceSpans(arith as any)(s);
-      const actual = fastParse(s, bugs);
-      return JSON.stringify(actual?.sort()) !== JSON.stringify(expected?.sort());
-    });
+  const caught = (bugs: Bugs) => {
+    const check = () =>
+      assertConformance(arith as any, s => fastParse(s, bugs), {toAST, numRuns: 0});
+    try {
+      check();
+      return false;
+    } catch {
+      return true;
+    }
+  };
   assert.ok(caught({noLeadingZeros: true}));
   assert.ok(caught({ignoreTrailingInput: true}));
   assert.ok(caught({keywordPrefix: true}));
@@ -106,44 +99,29 @@ test('error messages', () => {
     /^Parser accepts an input that the grammar rejects: /
   );
   const out = fc.check(
-    conformanceProperty(arith as any, s => fastParse(s, {rightAssocMinus: true}), {
-      observe: ['AddExp_minus'],
-    }),
+    conformanceProperty(arith as any, s => fastParse(s, {rightAssocMinus: true}), {toAST}),
     {examples: [['a-b-c']], numRuns: 1}
   );
-  assert.equal(
-    (out.errorInstance as Error)?.message,
-    [
-      'Parser disagrees with the grammar on "a-b-c"',
-      '  missing  AddExp_minus  0-3  "a-b"',
-      '  extra    AddExp_minus  2-5  "b-c"',
-    ].join('\n')
+  assert.match(
+    (out.errorInstance as Error).message,
+    /^Parser disagrees with the grammar on "a-b-c"\n {2}at left\.type: expected "Binary", got "Ident"\n/
   );
 });
 
 test('the parser contract', () => {
-  assert.throws(
-    () => conformanceProperty(arith as any, fastParse, {observe: ['AddExp_times']}),
-    /Can't observe 'AddExp_times': grammar Arith has no such rule/
-  );
-  assert.throws(
-    () => conformanceProperty(arith as any, fastParse, {observe: ['number']}),
-    /it's a lexical rule/
-  );
-  const run = (parse: (s: string) => unknown, observe: string[] = []) =>
+  const run = (parse: (s: string) => unknown) =>
     (
-      fc.check(conformanceProperty(arith as any, parse, {observe}), {
+      fc.check(conformanceProperty(arith as any, parse), {
         examples: [['1+2']],
         numRuns: 1,
       }).errorInstance as Error | null
     )?.message;
-  // Without `observe`, any value other than null means "accepted".
+  // Without `toAST`, any value other than null means "accepted".
   assert.equal(
     run(() => ({type: 'MyAST'})),
     undefined
   );
   assert.match(run(() => undefined)!, /Return null to reject an input/);
-  assert.match(run(() => true, OBSERVED)!, /must return an array of spans/);
   assert.match(
     run(() => {
       throw new TypeError('oops');

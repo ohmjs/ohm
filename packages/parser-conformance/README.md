@@ -56,6 +56,11 @@ the best choice: `{"type": "Number", "raw": "1e400"}`.
 - For positions, use integer properties called `start` and `end`. In Ohm (and
   JavaScript), they count UTF-16 code units. If your parser works with bytes, use
   `offsetUnit: 'utf8'`, which converts the reference's positions to byte offsets.
+- It doesn't have to be a complete AST. If an existing parser's AST is hard to
+  reproduce, you can compare part of it: e.g. have both sides return a list of
+  `[type, start, end]`, for the constructs that matter.
+- Checking only acceptance misses mistakes like the wrong precedence, since they don't
+  change which inputs are valid.
 
 ## Parsers in other languages
 
@@ -112,62 +117,14 @@ may come and go, depending on how much of the stack Ohm needs. A parser can stil
 show (especially if it was written to pass them), so also run `assertConformance`,
 with a different seed each time (the default).
 
-## Spans
-
-If you don't want to define an AST, you can compare **spans** instead. Have the
-parser return them, and list the labels to compare:
-
-```ts
-assertConformance(g, input => mySpans(myParser(input)), {
-  observe: ['AddExp_plus', 'AddExp_minus', 'MulExp_times'],
-});
-```
-
-```
-Parser disagrees with the grammar on "a-b-c"
-  missing  AddExp_minus  0-3  "a-b"
-  extra    AddExp_minus  2-5  "b-c"
-```
-
-Spans are a weaker check than an AST, because they don't say anything about tokens:
-`x+1` and `1+x` have the same ones.
-
-See `test/reference-model.test.ts` for a complete example, with planted bugs in a
-hand-written parser.
-
-A span is `[label, start, end]`: a syntactic construct, and the part of the
-input it covers. The label is a rule name, or a case name like `AddExp_plus`
-for an inline `-- plus` alternative. Spans are what the parser and the grammar
-must agree on, so they're independent of how either one represents its tree.
-
-The grammar produces a span for every application of a syntactic rule
-(uppercase), except:
-
-- **pass-throughs**: an application whose only child is another one, like
-  `AddExp = MulExp`. So `AddExp_plus` only appears where there's a `+`.
-- anything **inside a token** (an application of a lexical rule), or **inside
-  a lookahead**.
-
-A span runs from its first token to its last one, not counting tokens that are
-only whitespace (as defined by the grammar's `spaces` rule). E.g. in
-JavaScript, the line break that ends a statement isn't part of it, but a `;`
-is. This matches what most parsers record, including ESTree parsers like acorn.
-
-Only the observed labels are compared, as multisets: the parser can represent
-anything else however it likes, and doesn't need nodes for the grammar's
-helper rules. To check the parser against ESTree, map node types to labels in
-a walk over the AST, e.g. a `BinaryExpression` with operator `-` to
-`AddExp_minus`. (An n-ary node like `SequenceExpression` becomes nested spans,
-since the grammar nests it.)
-
 ## API
 
 ### `assertConformance(grammar, parse, options?)`
 
 Checks `parse` against the grammar, and throws on the first disagreement. On
 every input, `parse` must return null if and only if the grammar rejects it.
-With `toAST` or `observe`, it must also return the same AST or spans as the
-reference when it accepts an input.
+With `toAST`, it must also return the same AST as the reference when it accepts an
+input.
 
 It checks two kinds of input:
 
@@ -192,8 +149,6 @@ Options:
 - `toAST`: turns a match into the AST that the parser must produce (see
   [ASTs](#asts)).
 - `offsetUnit`: what positions count, `'utf16'` (the default) or `'utf8'`.
-- `observe`: the labels whose spans to compare (default: none). An unknown
-  label, or a lexical rule, is an error.
 - Any of fast-check's parameters, e.g. `numRuns` (the number of random inputs;
   default 100) or `seed`.
 
@@ -208,8 +163,7 @@ your own fast-check setup (`fc.assert`, `@fast-check/vitest`, etc.).
 ### `buildCorpus(grammar, options?)`
 
 Returns a [corpus](#corpora) with the inputs that `assertConformance` would use, and
-the expected results. Takes `startRule`, `toAST`, `offsetUnit`, and `observe`, as
-above, and:
+the expected results. Takes `startRule`, `toAST`, and `offsetUnit`, as above, and:
 
 - `numRuns`: the number of random inputs, in addition to the examples (default
   1000).
@@ -228,17 +182,6 @@ Checks `parse` against every input in a corpus. The error shows up to `maxFailur
 Returns a `parse` function that runs a separate program (see
 [above](#parsers-in-other-languages)). The only option is `timeout`, in
 milliseconds.
-
-### `referenceSpans(grammar, options?)`
-
-Returns `(input) => Span[] | null`: the grammar's spans for an input, or null
-if it doesn't match. Useful to see what the grammar expects while writing a
-parser, or an adapter from its AST to spans.
-
-```ts
-referenceSpans(arith)('1 - 2 - 3');
-// [['AddExp_minus', 0, 9], ['AddExp_minus', 0, 5]]
-```
 
 ### `grammarArbitrary(grammar, options?)`
 
@@ -291,17 +234,17 @@ the grammar is a form of grammar-based mutation testing (Offutt, Ammann & Liu,
 ## Case studies
 
 **A hand-written ES5 parser**, checked against
-`examples/ecmascript/src/es5.ohm` (observing every syntactic rule), with 18
-realistic bugs planted one at a time to measure how good the checks are:
+`examples/ecmascript/src/es5.ohm`, with 18 realistic bugs planted one at a time to
+measure how good the checks are:
 
-| Check                    | Acceptance only | With spans |
-| ------------------------ | --------------- | ---------- |
-| Examples (9,769 inputs)  | 14              | 17         |
-| Random inputs (500 runs) | 4–7             | 7–10       |
+| Check                    | Acceptance only | With structure |
+| ------------------------ | --------------- | -------------- |
+| Examples (9,769 inputs)  | 14              | 17             |
+| Random inputs (500 runs) | 4–7             | 7–10           |
 
-(The random inputs were tried with five seeds.) The examples do most of the work.
-Spans add the bugs that accept exactly the right inputs, like right-associative
-commas.
+"With structure" compares the type and position of every construct. (The random inputs
+were tried with five seeds.) The examples do most of the work. Comparing the structure
+adds the bugs that accept exactly the right inputs, like right-associative commas.
 
 **The ES5 grammar vs. acorn**: checking that they accept and reject the same
 inputs, apart from early errors (which a context-free grammar isn't expected to

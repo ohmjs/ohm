@@ -14,12 +14,10 @@ import type {OffsetUnit, ReferenceOptions} from './reference.ts';
  * parser against a corpus doesn't need Ohm (or JavaScript; see `formatCorpus`).
  */
 export interface Corpus {
-  /** What `expected` is, for inputs that the grammar accepts: `true`, spans, or an AST. */
+  /** What `expected` is, for inputs that the grammar accepts: `true`, or an AST. */
   comparison: Comparison;
   /** What the positions in `expected` count. */
   offsetUnit: OffsetUnit;
-  /** The labels of the spans to compare. */
-  observe: string[];
   entries: CorpusEntry[];
 }
 
@@ -62,7 +60,7 @@ export function buildCorpus(grammar: GrammarLike, opts: CorpusOptions = {}): Cor
     entries.push({input, expected: reference.run(input)});
   }
   const {comparison, offsetUnit} = reference;
-  return {comparison, offsetUnit, observe: [...reference.observe], entries};
+  return {comparison, offsetUnit, entries};
 }
 
 const FORMAT = 'ohm-conformance-corpus';
@@ -78,14 +76,8 @@ const VERSION = 1;
  * must be rejected.
  */
 export function formatCorpus(corpus: Corpus): string {
-  const {comparison, offsetUnit, observe, entries} = corpus;
-  const header = {
-    format: FORMAT,
-    version: VERSION,
-    comparison,
-    offsetUnit,
-    ...(comparison === 'spans' ? {observe} : {}),
-  };
+  const {comparison, offsetUnit, entries} = corpus;
+  const header = {format: FORMAT, version: VERSION, comparison, offsetUnit};
   const lines = entries.map(({input, expected}) => jsonLine([input, expected]));
   return `${[JSON.stringify(header), ...lines].join('\n')}\n`;
 }
@@ -102,8 +94,8 @@ export function parseCorpus(text: string): Corpus {
     const [input, expected] = JSON.parse(line);
     return {input, expected};
   });
-  const {comparison, offsetUnit, observe = []} = header;
-  return {comparison, offsetUnit, observe, entries};
+  const {comparison, offsetUnit} = header;
+  return {comparison, offsetUnit, entries};
 }
 
 /**
@@ -123,7 +115,7 @@ export function assertCorpus(
     corpus.entries.map(e => e.input)
   );
   for (const {input, expected} of corpus.entries) {
-    const failure = checkInput(input, expected, run, corpus);
+    const failure = checkInput(input, expected, run, corpus.comparison);
     if (!failure) continue;
     numFailures++;
     const best = byCategory.get(failure.category);

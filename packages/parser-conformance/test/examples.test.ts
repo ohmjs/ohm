@@ -3,8 +3,8 @@ import test from 'node:test';
 
 import * as ohm from 'ohm-js-legacy';
 
-import {assertConformance, referenceSpans} from '../index.ts';
-import {grammarExamples} from '../src/examples.ts';
+import {assertConformance} from '../index.ts';
+import {applicationsFinder, grammarExamples} from '../src/examples.ts';
 import {arith} from './fixtures/arith.ts';
 import {fastJson, JSON_BUGS} from './fixtures/fastJson.ts';
 import type {JsonBug} from './fixtures/fastJson.ts';
@@ -17,8 +17,8 @@ test('grammarExamples: deterministic, and covers every alternative', () => {
   for (const g of [arith, json] as any[]) {
     const examples = grammarExamples(g);
     assert.deepEqual(grammarExamples(g), examples);
-    const spans = examples.flatMap(s => referenceSpans(g)(s) ?? []);
-    const covered = new Set(spans.map(([label]) => label));
+    const parse = applicationsFinder(g, g.defaultStartRule)!;
+    const covered = new Set(examples.flatMap(s => parse(s) ?? []).map(a => a.rule));
     assert.deepEqual(
       alternatives(g).filter(r => !covered.has(r)),
       []
@@ -64,8 +64,10 @@ test('grammarExamples: finds a context where each rule is really used', () => {
   // Contexts are short.
   assert.ok(valid.includes('( x )'));
   // `{ }` as an object.
-  const spans = valid.flatMap(s => referenceSpans(g as any)(s) ?? []);
-  assert.ok(spans.some(([label, start, end]) => label === 'Object' && end - start === 3));
+  const parse = applicationsFinder(g as any, 'Start')!;
+  assert.ok(
+    valid.some(s => parse(s)!.some(a => a.rule === 'Object' && a.end - a.start === 3))
+  );
 });
 
 test('grammarExamples: zero repetitions, violated lookaheads, and line breaks', () => {

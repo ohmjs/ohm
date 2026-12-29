@@ -1,10 +1,7 @@
-// A small expression language, used to demonstrate using an Ohm grammar as
-// the reference model for a hand-written parser.
+// A small expression language, used to demonstrate using an Ohm grammar (and an
+// operation that produces an AST) as the reference model for a hand-written parser.
 
 import * as ohm from 'ohm-js-legacy';
-
-import {referenceSpans} from '../../index.ts';
-import type {Span} from '../../index.ts';
 
 export const arithSource = String.raw`
   Arith {
@@ -34,8 +31,55 @@ export const arithSource = String.raw`
 
 export const arith = ohm.grammar(arithSource);
 
-/** The grammar's spans for an input, or null if it doesn't match. */
-export const referenceParse = referenceSpans(arith as any);
+export type Exp = {start: number; end: number} & (
+  | {type: 'Number' | 'Ident'; text: string}
+  | {type: 'Binary'; op: string; left: Exp; right: Exp}
+  | {type: 'Paren' | 'Neg'; exp: Exp}
+  | {type: 'Let'; name: string; value: Exp; body: Exp}
+);
+
+const position = (node: any) => ({start: node.source.startIdx, end: node.source.endIdx});
+
+function binary(this: any, left: any, op: any, right: any) {
+  return {
+    type: 'Binary',
+    ...position(this),
+    op: op.sourceString,
+    left: left.toAST(),
+    right: right.toAST(),
+  };
+}
+
+const semantics = arith.createSemantics().addOperation<unknown>('toAST', {
+  AddExp_plus: binary,
+  AddExp_minus: binary,
+  MulExp_times: binary,
+  MulExp_div: binary,
+  PriExp_paren(_open, exp, _close) {
+    return {type: 'Paren', ...position(this), exp: exp.toAST()};
+  },
+  PriExp_neg(_op, exp) {
+    return {type: 'Neg', ...position(this), exp: exp.toAST()};
+  },
+  PriExp_let(_let, name, _eq, value, _in, body) {
+    return {
+      type: 'Let',
+      ...position(this),
+      name: name.sourceString,
+      value: value.toAST(),
+      body: body.toAST(),
+    };
+  },
+  number(_int, _dot, _frac) {
+    return {type: 'Number', ...position(this), text: this.sourceString};
+  },
+  ident(_first, _rest) {
+    return {type: 'Ident', ...position(this), text: this.sourceString};
+  },
+});
+
+/** The reference implementation's AST. */
+export const toAST = (match: ohm.MatchResult) => semantics(match).toAST();
 
 export interface Bugs {
   /** Parse `a - b - c` as `a - (b - c)`. */
@@ -52,19 +96,11 @@ export interface Bugs {
 
 /**
  * A hand-written recursive descent parser for the same language — the kind of
- * thing you'd write (or have an AI agent write) for speed. It returns the
- * spans of the expressions it builds (or null if the input is invalid),
- * using the grammar's names for them. Optionally with bugs.
+ * thing you'd write (or have an AI agent write) for speed. It returns an AST, or
+ * null if the input is invalid. Optionally with bugs.
  */
-export function fastParse(input: string, bugs: Bugs = {}): Span[] | null {
+export function fastParse(input: string, bugs: Bugs = {}): Exp | null {
   let pos = 0;
-  const spans: Span[] = [];
-  // The part of the input that a parsed expression covers.
-  type Ext = {start: number; end: number};
-  const node = (label: string, start: number, end: number): Ext => {
-    spans.push([label, start, end]);
-    return {start, end};
-  };
 
   const isSpace = (c: string) => c <= ' ';
   const isDigit = (c: string) => c >= '0' && c <= '9';
@@ -101,15 +137,15 @@ export function fastParse(input: string, bugs: Bugs = {}): Span[] | null {
   };
   const atKeyword = () => keywordAt('let') || keywordAt('in');
 
-  const ident = (): Ext | null => {
+  const ident = (): Exp | null => {
     skip();
     if (atKeyword() || !isLetter(peekCp())) return null;
     const start = pos;
     while (pos < input.length && isAlnum(peekCp())) pos += peekCp().length;
-    return {start, end: pos};
+    return {type: 'Ident', start, end: pos, text: input.slice(start, pos)};
   };
 
-  const number = (): Ext | null => {
+  const number = (): Exp | null => {
     skip();
     const start = pos;
     while (isDigit(peekChar())) pos++;
@@ -119,73 +155,74 @@ export function fastParse(input: string, bugs: Bugs = {}): Span[] | null {
       pos++;
       while (isDigit(peekChar())) pos++;
     }
-    return {start, end: pos};
+    return {type: 'Number', start, end: pos, text: input.slice(start, pos)};
   };
 
-  const pri = (): Ext => {
+  const pri = (): Exp => {
     skip();
     const start = pos;
     if (eat('(')) {
-      exp();
+      const e = exp();
       expect(')');
-      return node('PriExp_paren', start, pos);
+      return {type: 'Paren', start, end: pos, exp: e};
     }
     if (eat('-')) {
       const e = bugs.negBindsLoosely ? mul() : pri();
-      return node('PriExp_neg', start, e.end);
+      return {type: 'Neg', start, end: e.end, exp: e};
     }
     if (keywordAt('let')) {
       pos += 3;
-      ident() ?? fail();
+      const id = ident() ?? fail();
       expect('=');
-      exp();
+      const value = exp();
       skip();
       if (!keywordAt('in')) fail();
       pos += 2;
-      return node('PriExp_let', start, exp().end);
+      const body = exp();
+      return {
+        type: 'Let',
+        start,
+        end: body.end,
+        name: input.slice(id.start, id.end),
+        value,
+        body,
+      };
     }
     return number() ?? ident() ?? fail();
   };
 
-  const mul = (): Ext => {
+  const binary = (left: Exp, op: string, right: Exp): Exp => {
+    return {type: 'Binary', start: left.start, end: right.end, op, left, right};
+  };
+
+  const mul = (): Exp => {
     let left = pri();
     for (;;) {
-      if (eat('*')) left = node('MulExp_times', left.start, pri().end);
-      else if (eat('/')) left = node('MulExp_div', left.start, pri().end);
+      if (eat('*')) left = binary(left, '*', pri());
+      else if (eat('/')) left = binary(left, '/', pri());
       else return left;
     }
   };
 
-  const add = (): Ext => {
+  const add = (): Exp => {
     let left = mul();
     for (;;) {
-      if (eat('+')) left = node('AddExp_plus', left.start, mul().end);
+      if (eat('+')) left = binary(left, '+', mul());
       else if (eat('-')) {
-        if (bugs.rightAssocMinus) return node('AddExp_minus', left.start, add().end);
-        left = node('AddExp_minus', left.start, mul().end);
+        if (bugs.rightAssocMinus) return binary(left, '-', add());
+        left = binary(left, '-', mul());
       } else return left;
     }
   };
 
-  const exp = (): Ext => add();
+  const exp = (): Exp => add();
 
   try {
-    exp();
+    const ast = exp();
     skip();
-    return pos === input.length || bugs.ignoreTrailingInput ? spans : null;
+    return pos === input.length || bugs.ignoreTrailingInput ? ast : null;
   } catch (e) {
     if (e instanceof ParseError) return null;
     throw e;
   }
 }
-
-/** The labels that `fastParse` reports. */
-export const OBSERVED = [
-  'AddExp_plus',
-  'AddExp_minus',
-  'MulExp_times',
-  'MulExp_div',
-  'PriExp_paren',
-  'PriExp_neg',
-  'PriExp_let',
-];

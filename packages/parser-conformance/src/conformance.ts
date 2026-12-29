@@ -30,8 +30,8 @@ export function conformanceInputs(
 /**
  * A fast-check property that checks `parse` against the grammar. On every
  * input, `parse` must return null if and only if the grammar rejects it. With
- * `toAST` or `observe`, it must also return the same AST or spans as the
- * grammar when it accepts an input.
+ * `toAST`, it must also return the same AST as the grammar when it accepts an
+ * input.
  *
  * This only uses random inputs; `assertConformance` also checks a set of
  * deterministic examples, which are much better at finding some bugs.
@@ -49,7 +49,7 @@ export function conformanceProperty(
   return fc.property(conformanceInputs(grammar, {startRule: opts.startRule}), input => {
     // Unpaired surrogates can't be represented in UTF-8.
     if (reference.offsetUnit === 'utf8' && /\p{Surrogate}/u.test(input)) return;
-    const failure = checkInput(input, reference.run(input), parse, reference);
+    const failure = checkInput(input, reference.run(input), parse, reference.comparison);
     if (failure) throw new Error(failure.message);
   });
 }
@@ -73,7 +73,7 @@ export function assertConformance(
   parse: Parser,
   opts: ConformanceOptions & fc.Parameters<[string]> = {}
 ): void {
-  const {startRule, observe, toAST, offsetUnit, ...params} = opts;
+  const {startRule, toAST, offsetUnit, ...params} = opts;
   // Examples count toward fast-check's `numRuns`, so run them separately.
   const examples: [string][] = [
     ...(params.examples ?? []),
@@ -89,7 +89,7 @@ export function assertConformance(
       })
     : [];
   const run = runAll(parse, [...examples.map(([s]) => s), ...random]);
-  const prop = conformanceProperty(grammar, run, {startRule, observe, toAST, offsetUnit});
+  const prop = conformanceProperty(grammar, run, {startRule, toAST, offsetUnit});
   // Include our error messages in fast-check's report (which some test
   // runners only show the message of).
   const base = {includeErrorInReport: true, ...params, seed};

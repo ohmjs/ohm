@@ -36,9 +36,8 @@ const BATCH_SIZE = 1000;
  *
  * The program must read inputs from stdin, one per line, each encoded as a JSON
  * string. For each one, it must write its result to stdout, as JSON on a single
- * line: null to reject the input, or else its AST, its spans (as
- * `[label, start, end]`), or if only acceptance is checked, `true`. It should
- * exit at the end of its input, with status 0.
+ * line: null to reject the input, or else its AST, or if only acceptance is
+ * checked, `true`. It should exit at the end of its input, with status 0.
  */
 export function commandParser(
   command: string,

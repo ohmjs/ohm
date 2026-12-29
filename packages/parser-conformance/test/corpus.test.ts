@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {assertCorpus, buildCorpus, formatCorpus, parseCorpus} from '../index.ts';
-import {arith, fastParse, OBSERVED} from './fixtures/arith.ts';
+import {arith, fastParse, toAST as arithToAST} from './fixtures/arith.ts';
 import {fastJson} from './fixtures/fastJson.ts';
 import {json, toAST} from './fixtures/json.ts';
 
@@ -27,24 +27,13 @@ test("offsetUnit: 'utf8'", () => {
     ast.elements.map((e: any) => bytes.subarray(e.start, e.end).toString()),
     ['"\u00e9"', '"\u20ac"', '"\u{1F600}"', '1']
   );
-  // Spans too.
-  const corpus = buildCorpus(g, {
-    observe: ['Array_nonEmpty', 'True'],
-    offsetUnit: 'utf8',
-    inputs: ['["\u20ac", true]'],
-    numRuns: 0,
-  });
-  assert.deepEqual(corpus.entries[0].expected, [
-    ['Array_nonEmpty', 0, 13],
-    ['True', 8, 12],
-  ]);
 });
 
 test('corpus: round trip, for each kind of comparison', () => {
   for (const [grammar, parse, opts] of [
     [json, fastJson, {toAST}],
     [json, fastJson, {}],
-    [arith, fastParse, {observe: OBSERVED}],
+    [arith, fastParse, {toAST: arithToAST}],
   ] as any[]) {
     const corpus = buildCorpus(grammar, {...opts, numRuns: 100});
     const text = formatCorpus(corpus);
