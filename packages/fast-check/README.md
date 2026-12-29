@@ -37,7 +37,8 @@ Parser disagrees with the grammar on "[1, \"2\"]"
   at elements[1].type: expected "String", got "Number"
 ```
 
-To check a parser without running Ohm every time, save a [corpus](#corpora).
+The parser can be written [in any language](#parsers-in-other-languages). To
+check it without running Ohm every time, save a [corpus](#corpora).
 
 See `test/reference-model.test.ts` for a complete example, with planted bugs
 in a hand-written parser.
@@ -56,6 +57,23 @@ the best choice: `{"type": "Number", "raw": "1e400"}`.
   JavaScript), they count UTF-16 code units. If your parser works with bytes, use
   `offsetUnit: 'utf8'`, which converts the reference's positions to byte offsets.
 
+## Parsers in other languages
+
+`commandParser` wraps a parser that's a separate program, for use with
+`assertConformance` and `assertCorpus`:
+
+```ts
+assertConformance(g, commandParser('./my-parser', ['--json']), {
+  toAST,
+  offsetUnit: 'utf8',
+});
+```
+
+The program must read inputs from stdin, one per line, each encoded as a JSON
+string. For each one, it must write its AST as JSON, on a single line; or null to
+reject the input. If it crashes, or takes longer than the `timeout` option (default
+10 seconds, for up to 1000 inputs), that's a failure of the input responsible.
+
 ## Corpora
 
 Ohm is a lot slower than the parsers you'd check against it, so you can do its part
@@ -70,7 +88,7 @@ Then, checking a parser doesn't involve Ohm:
 
 ```ts
 const corpus = parseCorpus(fs.readFileSync('corpus.jsonl', 'utf-8'));
-assertCorpus(corpus, myParser);
+assertCorpus(corpus, commandParser('./my-parser'));
 ```
 
 `assertCorpus` checks every input, and reports the shortest one for each kind of
@@ -197,6 +215,12 @@ above, and:
 
 Checks `parse` against every input in a corpus. The error shows up to `maxFailures`
 (default 10) kinds of failure.
+
+### `commandParser(command, args?, options?)`
+
+Returns a `parse` function that runs a separate program (see
+[above](#parsers-in-other-languages)). The only option is `timeout`, in
+milliseconds.
 
 ### `referenceSpans(grammar, options?)`
 

@@ -1,5 +1,7 @@
 import fc from 'fast-check';
 
+import {runAll} from './command.ts';
+import type {Parser} from './command.ts';
 import {checkInput, jsonLine} from './compare.ts';
 import type {Comparison, Failure} from './compare.ts';
 import {conformanceExamples, conformanceInputs} from './conformance.ts';
@@ -111,14 +113,18 @@ export function parseCorpus(text: string): Corpus {
  */
 export function assertCorpus(
   corpus: Corpus,
-  parse: (input: string) => unknown,
+  parse: Parser,
   opts: {maxFailures?: number} = {}
 ): void {
   const observe = new Set(corpus.observe);
   const byCategory = new Map<string, {input: string; failure: Failure}>();
   let numFailures = 0;
+  const run = runAll(
+    parse,
+    corpus.entries.map(e => e.input)
+  );
   for (const {input, expected} of corpus.entries) {
-    const failure = checkInput(input, expected, parse, corpus.comparison, observe);
+    const failure = checkInput(input, expected, run, corpus.comparison, observe);
     if (!failure) continue;
     numFailures++;
     const best = byCategory.get(failure.category);

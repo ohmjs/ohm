@@ -1,5 +1,7 @@
 import fc from 'fast-check';
 
+import {runAll} from './command.ts';
+import type {Parser} from './command.ts';
 import {checkInput} from './compare.ts';
 import {boundarySuite, coveringSuite} from './coveringSuite.ts';
 import {grammarArbitraryWith} from './generator.ts';
@@ -41,7 +43,7 @@ export function conformanceInputs(
  */
 export function conformanceProperty(
   grammar: GrammarLike,
-  parse: (input: string) => unknown,
+  parse: Parser,
   opts: ConformanceOptions = {}
 ): fc.IPropertyWithHooks<[string]> {
   const reference = makeReference(grammar, opts);
@@ -70,7 +72,7 @@ export function conformanceProperty(
  */
 export function assertConformance(
   grammar: GrammarLike,
-  parse: (input: string) => unknown,
+  parse: Parser,
   opts: ConformanceOptions & fc.Parameters<[string]> = {}
 ): void {
   const {startRule, observe, toAST, offsetUnit, ...params} = opts;
@@ -79,7 +81,11 @@ export function assertConformance(
     ...(params.examples ?? []),
     ...conformanceExamples(grammar, startRule).map(s => [s] as [string]),
   ];
-  const prop = conformanceProperty(grammar, parse, {startRule, observe, toAST, offsetUnit});
+  const run = runAll(
+    parse,
+    examples.map(([s]) => s)
+  );
+  const prop = conformanceProperty(grammar, run, {startRule, observe, toAST, offsetUnit});
   // Include our error messages in fast-check's report (which some test
   // runners only show the message of).
   const base = {includeErrorInReport: true, ...params};
