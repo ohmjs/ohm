@@ -193,3 +193,14 @@ export function show(s: string): string {
     c => `\\u{${c.codePointAt(0)!.toString(16)}}`
   );
 }
+
+/**
+ * Formats a value as JSON on a single line, even for programs that treat other
+ * characters as line breaks too (e.g. Python's `splitlines`).
+ */
+export function jsonLine(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[\u0085\u2028\u2029]/g,
+    c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}

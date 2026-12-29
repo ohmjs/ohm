@@ -37,6 +37,11 @@ Parser disagrees with the grammar on "[1, \"2\"]"
   at elements[1].type: expected "String", got "Number"
 ```
 
+To check a parser without running Ohm every time, save a [corpus](#corpora).
+
+See `test/reference-model.test.ts` for a complete example, with planted bugs
+in a hand-written parser.
+
 ## ASTs
 
 The AST can have any shape, but it must be a JSON value, so that it means the
@@ -50,6 +55,41 @@ the best choice: `{"type": "Number", "raw": "1e400"}`.
 - For positions, use integer properties called `start` and `end`. In Ohm (and
   JavaScript), they count UTF-16 code units. If your parser works with bytes, use
   `offsetUnit: 'utf8'`, which converts the reference's positions to byte offsets.
+
+## Corpora
+
+Ohm is a lot slower than the parsers you'd check against it, so you can do its part
+ahead of time, and save the results:
+
+```ts
+const corpus = buildCorpus(g, {toAST, offsetUnit: 'utf8', numRuns: 5000});
+fs.writeFileSync('corpus.jsonl', formatCorpus(corpus));
+```
+
+Then, checking a parser doesn't involve Ohm:
+
+```ts
+const corpus = parseCorpus(fs.readFileSync('corpus.jsonl', 'utf-8'));
+assertCorpus(corpus, myParser);
+```
+
+`assertCorpus` checks every input, and reports the shortest one for each kind of
+failure, rather than stopping at the first. For ES5, building a corpus of about
+10,000 inputs takes 30 seconds or so, and checking it takes less than one.
+
+The file is easy to use directly from another language's own tests, too. Each line
+is JSON. The first one describes the rest:
+
+```
+{"format":"ohm-conformance-corpus","version":1,"comparison":"ast","offsetUnit":"utf8"}
+["1",{"type":"Number","start":0,"end":1,"raw":"1"}]
+["[1",null]
+```
+
+Building a corpus is deterministic, so a test can check that a saved one is up to
+date. A parser can still be wrong in ways that a fixed set of inputs doesn't
+show (especially if it was written to pass them), so also run `assertConformance`,
+with a different seed each time (the default).
 
 ## Spans
 
@@ -139,6 +179,24 @@ return null to reject an input.
 
 The same check as a fast-check property, with random inputs only. For use with
 your own fast-check setup (`fc.assert`, `@fast-check/vitest`, etc.).
+
+### `buildCorpus(grammar, options?)`
+
+Returns a [corpus](#corpora) with the inputs that `assertConformance` would use, and
+the expected results. Takes `startRule`, `toAST`, `offsetUnit`, and `observe`, as
+above, and:
+
+- `numRuns`: the number of random inputs, in addition to the examples (default
+  1000).
+- `seed`: for the random inputs (default 0).
+- `inputs`: your own inputs to add, e.g. real programs, or earlier failures.
+
+`formatCorpus(corpus)` and `parseCorpus(text)` convert it to and from JSON Lines.
+
+### `assertCorpus(corpus, parse, options?)`
+
+Checks `parse` against every input in a corpus. The error shows up to `maxFailures`
+(default 10) kinds of failure.
 
 ### `referenceSpans(grammar, options?)`
 
