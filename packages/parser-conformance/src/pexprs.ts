@@ -143,3 +143,67 @@ export function makeApply(grammar: GrammarLike, ruleName: string): PExpr {
   }
   return new (applyConstructor(grammar))(ruleName);
 }
+
+/** Returns a function that checks whether the grammar accepts a given input. */
+export function makeMatchPredicate(
+  grammar: GrammarLike,
+  startRule: string
+): (input: string) => boolean {
+  if (typeof grammar.match !== 'function') {
+    throw new Error('Grammar has no match method; pass `validOnly: false` or a predicate');
+  }
+  return input => {
+    const r = grammar.match!(input, startRule);
+    // ohm-js v17
+    if (typeof r.succeeded === 'function') return r.succeeded();
+    // ohm-js v18
+    if (typeof r.use === 'function') return r.use((r: any) => r.succeeded());
+    throw new Error('Unrecognized MatchResult');
+  };
+}
+
+/**
+ * What to put between tokens for readability: a space, if the grammar's
+ * `spaces` rule allows it, or else nothing.
+ */
+export function plainSpace(grammar: GrammarLike): string {
+  const allowed = isBuiltInSpace(grammar) || makeMatchPredicate(grammar, 'spaces')(' ');
+  return allowed ? ' ' : '';
+}
+
+/** All the literal strings appearing in the grammar (terminals and range endpoints). */
+export function grammarAlphabet(grammar: GrammarLike): string[] {
+  const seen = new Set<string>();
+  const visited = new Set<PExpr>();
+  const visit = (e: PExpr) => {
+    if (visited.has(e)) return;
+    visited.add(e);
+    switch (kindOf(e)) {
+      case 'Terminal':
+        if (typeof e.obj === 'string' && e.obj !== '') seen.add(e.obj);
+        break;
+      case 'Range':
+        seen.add(e.from).add(e.to);
+        break;
+      case 'Alt':
+        e.terms.forEach(visit);
+        break;
+      case 'Seq':
+        e.factors.forEach(visit);
+        break;
+      case 'Apply':
+        e.args.forEach(visit);
+        break;
+      case 'Star':
+      case 'Plus':
+      case 'Opt':
+      case 'Not':
+      case 'Lookahead':
+      case 'Lex':
+        visit(e.expr);
+        break;
+    }
+  };
+  for (const name in grammar.rules) visit(grammar.rules[name].body);
+  return [...seen].sort();
+}

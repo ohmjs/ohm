@@ -4,32 +4,12 @@ import fc from 'fast-check';
  * Generated values are *derivation trees* rather than flat strings, so that
  * shrinking can work at the level of the grammar (see `HoistingArbitrary`).
  *
- * A `Frag` is a sequence of literal text, rule-application nodes, and
- * (invisible) coverage marks.
+ * A `Frag` is a sequence of literal text and rule-application nodes.
  */
-export type Frag = Array<string | Node | Mark>;
+export type Frag = Array<string | Node>;
 
-/**
- * Records that a particular alternative was chosen during generation. Marks
- * don't contribute any text; they're used to measure coverage.
- */
-export class Mark {
-  readonly id: number;
-  constructor(id: number) {
-    this.id = id;
-  }
-}
-
-export function isNode(p: string | Node | Mark): p is Node {
-  return typeof p !== 'string' && !(p instanceof Mark);
-}
-
-/** Calls `f` with the id of every mark in `frag` (including in nested nodes). */
-export function forEachMark(frag: Frag, f: (id: number) => void) {
-  for (const p of frag) {
-    if (p instanceof Mark) f(p.id);
-    else if (typeof p !== 'string') forEachMark(p.parts, f);
-  }
+export function isNode(p: string | Node): p is Node {
+  return typeof p !== 'string';
 }
 
 export interface Node {

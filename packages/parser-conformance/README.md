@@ -243,10 +243,8 @@ referenceSpans(arith)('1 - 2 - 3');
 ### `grammarArbitrary(grammar, options?)`
 
 An `fc.Arbitrary<string>` of valid inputs, for testing anything that consumes
-the language. Generation is **coverage-guided**: half the inputs are each
-built to exercise one specific alternative, picked uniformly from all of the
-alternatives reachable from the start rule. It's also biased toward
-**boundary cases**: it sometimes glues tokens together (`a+1`), and generates
+the language. Every part of the grammar gets a fair chance of coming up. It's also
+biased toward **boundary cases**: it sometimes glues tokens together (`a+1`), and generates
 tokens that start with an excluded word (`letter`, `in2`) or are a prefix of
 one (`le`).
 
@@ -267,11 +265,6 @@ _Unit productions_ (an alternative that is a single rule application, like
 `AddExp = MulExp`, including `-- case` alternatives) don't use up the budget.
 Long precedence chains like ES5's therefore don't eat the budget before
 reaching interesting structure.
-
-**Targeted generation.** For each target (an alternative of a choice), a
-second fixpoint analysis computes the min height of a derivation _that
-includes the target_. Generation then follows a feasible path to the target,
-choosing randomly among the options that can reach it.
 
 **Lookahead.** Lookaheads (`~e`, `&e`) don't consume input, so generation
 ignores them and leaves them to a final validity check. For typical grammars,
@@ -304,7 +297,7 @@ realistic bugs planted one at a time to measure how good the checks are:
 | Check                    | Acceptance only | With spans |
 | ------------------------ | --------------- | ---------- |
 | Examples (9,769 inputs)  | 14              | 17         |
-| Random inputs (500 runs) | 3–6             | 5–9        |
+| Random inputs (500 runs) | 4–7             | 7–10       |
 
 (The random inputs were tried with five seeds.) The examples do most of the work.
 Spans add the bugs that accept exactly the right inputs, like right-associative

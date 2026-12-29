@@ -1,54 +1,17 @@
 import fc from 'fast-check';
 
 import {preferShrinkingTo} from './combinators.ts';
+import {STRESS_LENGTHS} from './examples.ts';
 import {grammarArbitraryWith} from './generator.ts';
 import type {GrammarArbitraryOptions} from './generator.ts';
-import {kindOf} from './pexprs.ts';
-import type {GrammarLike, PExpr} from './pexprs.ts';
-import {STRESS_LENGTHS} from './examples.ts';
+import {grammarAlphabet} from './pexprs.ts';
+import type {GrammarLike} from './pexprs.ts';
 
 export type Mutation =
   | {op: 'delete'; at: number; len: number}
   | {op: 'insert'; at: number; str: string}
   | {op: 'replace'; at: number; str: string}
   | {op: 'repeat'; at: number; len: number; times: number};
-
-/** All the literal strings appearing in the grammar (terminals and range endpoints). */
-export function grammarAlphabet(grammar: GrammarLike): string[] {
-  const seen = new Set<string>();
-  const visited = new Set<PExpr>();
-  const visit = (e: PExpr) => {
-    if (visited.has(e)) return;
-    visited.add(e);
-    switch (kindOf(e)) {
-      case 'Terminal':
-        if (typeof e.obj === 'string' && e.obj !== '') seen.add(e.obj);
-        break;
-      case 'Range':
-        seen.add(e.from).add(e.to);
-        break;
-      case 'Alt':
-        e.terms.forEach(visit);
-        break;
-      case 'Seq':
-        e.factors.forEach(visit);
-        break;
-      case 'Apply':
-        e.args.forEach(visit);
-        break;
-      case 'Star':
-      case 'Plus':
-      case 'Opt':
-      case 'Not':
-      case 'Lookahead':
-      case 'Lex':
-        visit(e.expr);
-        break;
-    }
-  };
-  for (const name in grammar.rules) visit(grammar.rules[name].body);
-  return [...seen].sort();
-}
 
 export function applyMutation(s: string, m: Mutation): string {
   // Code points, so that it doesn't create unpaired surrogates.

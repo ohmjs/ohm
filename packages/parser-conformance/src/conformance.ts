@@ -14,21 +14,16 @@ import type {ReferenceOptions} from './reference.ts';
 export type ConformanceOptions = ReferenceOptions;
 
 /**
- * Inputs for conformance testing: valid inputs (coverage-guided, and biased
- * toward boundary cases), mixed with near misses.
+ * Inputs for conformance testing: valid inputs (biased toward boundary
+ * cases), mixed with near misses.
  */
 export function conformanceInputs(
   grammar: GrammarLike,
   opts: GrammarArbitraryOptions = {}
 ): fc.Arbitrary<string> {
-  const genOpts = {targeted: true, boundary: true, ...opts};
+  const genOpts = {inContext: true, boundary: true, ...opts};
   const valid = grammarArbitraryWith(grammar, genOpts);
-  // Coverage is only recorded for the valid inputs.
-  const nearMisses = nearMissArbitrary(grammar, {
-    ...genOpts,
-    coverage: undefined,
-    extraAlphabet: WIDE_CHARS,
-  });
+  const nearMisses = nearMissArbitrary(grammar, {...genOpts, extraAlphabet: WIDE_CHARS});
   return fc.oneof(valid, nearMisses);
 }
 

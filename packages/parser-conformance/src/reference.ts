@@ -1,7 +1,6 @@
 import {isObject, show} from './compare.ts';
 import type {Comparison} from './compare.ts';
-import {makeMatchPredicate} from './generator.ts';
-import {isSyntactic} from './pexprs.ts';
+import {isSyntactic, makeMatchPredicate} from './pexprs.ts';
 import type {GrammarLike} from './pexprs.ts';
 import {referenceSpans} from './spans.ts';
 

@@ -8,8 +8,6 @@ import fc from 'fast-check';
 import * as ohm from 'ohm-js-legacy';
 
 import {referenceSpans} from '../index.ts';
-import type {Target} from '../src/analysis.ts';
-import {isMinor} from '../src/coverage.ts';
 import {grammarArbitraryWith} from '../src/generator.ts';
 import {arith} from './fixtures/arith.ts';
 
@@ -18,51 +16,14 @@ const read = (rel: string) => fs.readFileSync(path.join(__dirname, rel), 'utf-8'
 const json = ohm.grammar(read('../../lang-json/json.ohm'));
 const es5 = ohm.grammars(read('../../../examples/ecmascript/src/es5.ohm')).ES5;
 
-function coverageOf(g: any, opts: object, numRuns: number) {
-  const coverage = new Map<Target, number>();
-  fc.sample(grammarArbitraryWith(g, {...opts, coverage}), {numRuns, seed: 1});
-  return coverage;
-}
-
-/** The alternatives that weren't covered (by default, except minor ones). */
-function uncovered(coverage: Map<Target, number>, {includeAll = false} = {}) {
-  return [...coverage]
-    .filter(([t, n]) => n === 0 && (includeAll || !isMinor(t)))
-    .map(([t]) => t);
-}
-
-test('coverage: targeted generation covers more alternatives', () => {
-  const covered = (cov: Map<Target, number>) =>
-    [...cov].filter(([t, n]) => n > 0 && !isMinor(t)).length;
-  const random = covered(coverageOf(es5, {}, 300));
-  const targeted = covered(coverageOf(es5, {targeted: true}, 300));
-  assert.ok(targeted > random * 1.3, `${targeted} vs ${random}`);
-  assert.deepEqual(uncovered(coverageOf(json, {targeted: true}, 300)), []);
-});
-
-test('coverage: every alternative, except dead ones', () => {
-  const g = ohm.grammar(`
-    G {
-      Start = A | B | C
-      A = "a"
-      B = "bb" | "b"  // (In the other order, "bb" would be dead.)
-      C = "c" Start
-    }
-  `);
-  const cov = coverageOf(g, {targeted: true}, 200);
-  assert.equal(cov.size, 5);
-  assert.deepEqual(uncovered(cov), []);
-
-  // PEG ordered choice: `"a"` always wins, so `"ab"` can never match here.
-  const dead = ohm.grammar('G { Start = ("a" | "ab") "!" }');
-  assert.deepEqual(
-    uncovered(coverageOf(dead, {targeted: true}, 100)).map(t => t.alternative),
-    ['"ab"']
-  );
-
-  // Alternatives of built-in rules are minor, and left out by default.
-  const withBuiltIns = uncovered(coverageOf(arith, {}, 10), {includeAll: true});
-  assert.ok(withBuiltIns.some(t => t.builtIn));
+test('every alternative has a fair chance of coming up', () => {
+  const labels = (opts: object) => {
+    const inputs = fc.sample(grammarArbitraryWith(es5, opts), {numRuns: 300, seed: 1});
+    const spansOf = referenceSpans(es5);
+    return new Set(inputs.flatMap(s => spansOf(s)!.map(([label]) => label)));
+  };
+  const [random, inContext] = [labels({}), labels({inContext: true})];
+  assert.ok(inContext.size > random.size * 1.3, `${inContext.size} vs ${random.size}`);
 });
 
 test('boundary: generates identifiers that start with keywords, and glued tokens', () => {

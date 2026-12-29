@@ -1,6 +1,12 @@
-import {makeMatchPredicate, plainSpace} from './generator.ts';
-import {grammarAlphabet} from './nearMiss.ts';
-import {applyKey, isSyntactic, kindOf, makeApply} from './pexprs.ts';
+import {
+  applyKey,
+  grammarAlphabet,
+  isSyntactic,
+  kindOf,
+  makeApply,
+  makeMatchPredicate,
+  plainSpace,
+} from './pexprs.ts';
 import type {GrammarLike, PExpr} from './pexprs.ts';
 import {ShortestStrings, firstMatch} from './shortest.ts';
 import {canParseTrees, treeParser} from './spans.ts';
@@ -123,6 +129,41 @@ export function grammarExamples(
   if (!startRule) {
     throw new Error('Grammar has no default start rule; please specify `startRule`');
   }
+  const {inputs, nested} = walk(grammar, startRule);
+  const accepts = makeMatchPredicate(grammar, startRule);
+  // Leave out inputs that are too deep for Ohm itself (a stack overflow), with a wide
+  // margin: building an AST can take more of the stack than matching, and how much is
+  // available for each call varies.
+  for (const nest of nested) {
+    const fits = (depth: number) => !overflows(accepts, nest(DEPTH_MARGIN * depth));
+    const max = [...STRESS_DEPTHS].reverse().find(fits) ?? 0;
+    for (const depth of STRESS_DEPTHS) {
+      if (depth <= max) inputs.add(nest(depth));
+    }
+  }
+  // Shortest first, since these aren't shrunk when one fails.
+  return [...inputs].sort((a, b) => a.length - b.length);
+}
+
+/** An alternative of a choice, and what goes before and after it to make a complete input. */
+export interface AlternativeInContext {
+  expr: PExpr;
+  pre: string;
+  post: string;
+  /** Whether it's in a syntactic context (i.e., spaces are implicitly skipped). */
+  syn: boolean;
+}
+
+/** Finds every alternative of every choice in the grammar, in each place it's used. */
+export function alternativesInContext(
+  grammar: GrammarLike,
+  startRule: string
+): AlternativeInContext[] {
+  return walk(grammar, startRule).alternatives;
+}
+
+/** The walk over the grammar that's described above. */
+function walk(grammar: GrammarLike, startRule: string) {
   const start = makeApply(grammar, startRule);
   const gap = plainSpace(grammar);
   const shortest = new ShortestStrings(grammar, gap);
@@ -133,6 +174,7 @@ export function grammarExamples(
   const words = grammarAlphabet(grammar).filter(isWord);
 
   const inputs = new Set<string>();
+  const alternatives: AlternativeInContext[] = [];
   // Leading spaces are skipped anyway (for a syntactic start rule).
   const strip = (s: string) =>
     gap && isSyntactic(startRule) && s.startsWith(gap) ? s.slice(gap.length) : s;
@@ -193,6 +235,7 @@ export function grammarExamples(
     switch (kindOf(expr)) {
       case 'Alt':
         for (const t of withoutMinorRanges(expr.terms)) {
+          alternatives.push({expr: t, pre, post, syn});
           emitTypical(pre, get(t, syn), post);
           visit(t, pre, post, syn, path);
         }
@@ -312,18 +355,7 @@ export function grammarExamples(
       }
     }
   }
-  // Leave out inputs that are too deep for Ohm itself (a stack overflow), with a wide
-  // margin: building an AST can take more of the stack than matching, and how much is
-  // available for each call varies.
-  for (const nest of nested) {
-    const fits = (depth: number) => !overflows(accepts, nest(DEPTH_MARGIN * depth));
-    const max = [...STRESS_DEPTHS].reverse().find(fits) ?? 0;
-    for (const depth of STRESS_DEPTHS) {
-      if (depth <= max) inputs.add(nest(depth));
-    }
-  }
-  // Shortest first, since these aren't shrunk when one fails.
-  return [...inputs].sort((a, b) => a.length - b.length);
+  return {inputs, nested, alternatives};
 }
 
 function overflows(accepts: (s: string) => boolean, input: string): boolean {
