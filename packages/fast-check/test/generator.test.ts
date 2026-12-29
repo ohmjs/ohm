@@ -78,6 +78,34 @@ test('overrides', () => {
   }
 });
 
+test('grammars that override `spaces`', () => {
+  const samples = (spaces: string) => {
+    const g = ohm.grammar(`
+      G {
+        Start = Item+
+        Item = "-" word eol
+        word = letter+
+        eol = newline | end
+        newline = "\\n"
+        comment = "#" (~newline any)* newline
+        ${spaces}
+      }
+    `);
+    const ans = fc.sample(grammarArbitraryWith(g as any, {boundary: true}), {
+      numRuns: 200,
+      seed: 1,
+    });
+    assert.ok(ans.every(accepts(g)));
+    return ans;
+  };
+  assert.ok(samples('spaces := (~newline space)*').some(s => s.includes('- ')));
+  assert.ok(samples('spaces := " "*').some(s => s.includes('- ')));
+  assert.ok(samples('spaces := (" " | comment)*').some(s => s.includes('#')));
+  // No plain spaces: only what the grammar allows.
+  assert.ok(samples('spaces := "_"*').some(s => s.includes('-_')));
+  assert.ok(samples('spaces := ""').every(s => /^(-\p{L}+\n?)+$/u.test(s)));
+});
+
 test('startRule', () => {
   const samples = fc.sample(grammarArbitraryWith(arith as any, {startRule: 'number'}), {
     numRuns: 50,

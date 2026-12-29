@@ -119,6 +119,15 @@ export function makeMatchPredicate(
   };
 }
 
+/**
+ * What to put between tokens for readability: a space, if the grammar's
+ * `spaces` rule allows it, or else nothing.
+ */
+export function plainSpace(grammar: GrammarLike): string {
+  const allowed = isBuiltInSpace(grammar) || makeMatchPredicate(grammar, 'spaces')(' ');
+  return allowed ? ' ' : '';
+}
+
 export class GrammarGenerator {
   readonly grammar: GrammarLike;
   readonly analysis: HeightAnalysis;
@@ -430,13 +439,14 @@ export class GrammarGenerator {
         this.arb(app, {r: this.analysis.height(app, true) + 3, syn: false}, true).map(render)
       );
     }
-    // Usually a single space; sometimes something fancier. Not empty (unless
+    // Usually a single space (if allowed); sometimes something fancier. Not empty (unless
     // boundary-biased) since that often glues tokens together, making the
     // input invalid. But shrinking always tries the empty string first, so
     // minimal counterexamples are compact.
+    const plain = plainSpace(this.grammar);
     const arb = fc.oneof(
       {withCrossShrink: true},
-      {arbitrary: fc.constant(' '), weight: 8},
+      {arbitrary: plain ? fc.constant(plain) : fancy, weight: 8},
       {arbitrary: fancy, weight: 1},
       {arbitrary: fc.constant(''), weight: this.boundary ? 3 : 0}
     );

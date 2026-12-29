@@ -85,14 +85,53 @@ export function caseInsensitiveString(expr: PExpr): string {
   return t.obj;
 }
 
+/** True if the grammar skips the usual whitespace, i.e. it doesn't change `space` or `spaces`. */
 export function isBuiltInSpace(grammar: GrammarLike): boolean {
-  const space = grammar.rules.space;
+  const {space, spaces} = grammar.rules;
   return (
     !!space &&
     kindOf(space.body) === 'Range' &&
     space.body.from === '\x00' &&
-    space.body.to === ' '
+    space.body.to === ' ' &&
+    !!spaces &&
+    kindOf(spaces.body) === 'Star' &&
+    kindOf(spaces.body.expr) === 'Apply' &&
+    spaces.body.expr.ruleName === 'space'
   );
+}
+
+/** The subexpressions of `expr`, including the arguments of a rule application. */
+export function subexprs(expr: PExpr): PExpr[] {
+  return expr.terms ?? expr.factors ?? expr.args ?? (expr.expr ? [expr.expr] : []);
+}
+
+const applyConstructors = new WeakMap<GrammarLike, new (ruleName: string) => PExpr>();
+
+/**
+ * Finds the Apply constructor that `grammar` was built with, by finding a rule
+ * application in one of its rules (which include the built-in ones). This
+ * makes sure that we use the same copy of ohm-js as the grammar.
+ */
+function applyConstructor(grammar: GrammarLike): new (ruleName: string) => PExpr {
+  const cached = applyConstructors.get(grammar);
+  if (cached) return cached;
+  const find = (expr: PExpr): PExpr | undefined => {
+    if (kindOf(expr) === 'Apply') return expr;
+    for (const e of subexprs(expr)) {
+      const app = find(e);
+      if (app) return app;
+    }
+    return undefined;
+  };
+  // Not `Object.keys`: inherited rules are on the prototype chain.
+  for (const name in grammar.rules) {
+    const app = find(grammar.rules[name].body);
+    if (app) {
+      applyConstructors.set(grammar, app.constructor);
+      return app.constructor;
+    }
+  }
+  throw new Error(`Grammar ${grammar.name} has no rule applications`);
 }
 
 /** Returns an application of the (non-parameterized) rule `ruleName`. */
@@ -102,8 +141,5 @@ export function makeApply(grammar: GrammarLike, ruleName: string): PExpr {
   if (info.formals.length > 0) {
     throw new Error(`Can't generate from parameterized rule '${ruleName}'`);
   }
-  // Borrow the Apply constructor from the built-in rules (`spaces` = Star(Apply('space'))),
-  // so that we use the same copy of ohm-js as the grammar.
-  const Apply = grammar.rules.spaces.body.expr.constructor;
-  return new Apply(ruleName);
+  return new (applyConstructor(grammar))(ruleName);
 }

@@ -108,6 +108,44 @@ test('spans: pass-throughs, lookaheads, and empty nodes', () => {
   ]);
 });
 
+test('spans: lookaheads anywhere in a rule body', () => {
+  const spans = (source: string, input: string) =>
+    referenceSpans(ohm.grammar(source) as any)(input);
+  const item = 'Item = "a"';
+
+  // In one alternative of a choice (and the other one has the same arity).
+  const alt = `G { Start = &Item Item "x" | Item Item "y"  ${item} }`;
+  assert.deepEqual(spans(alt, 'a x'), [
+    ['Start', 0, 3],
+    ['Item', 0, 1],
+  ]);
+  assert.deepEqual(spans(alt, 'a a y'), [
+    ['Start', 0, 5],
+    ['Item', 0, 1],
+    ['Item', 2, 3],
+  ]);
+  // In a repetition.
+  assert.deepEqual(spans(`G { Start = (&Item Item ",")*  ${item} }`, 'a, a,'), [
+    ['Start', 0, 5],
+    ['Item', 0, 1],
+    ['Item', 3, 4],
+  ]);
+  // After what's consumed: here, the second `Item` belongs to the next iteration.
+  assert.deepEqual(spans(`G { Start = (Item &(Item | "."))* "."  ${item} }`, 'a a .'), [
+    ['Start', 0, 5],
+    ['Item', 0, 1],
+    ['Item', 2, 3],
+  ]);
+  // As an argument to a parameterized rule.
+  assert.deepEqual(
+    spans(`G { Start = Both<&Item, Item> "x"  Both<a, b> = a b  ${item} }`, 'a x'),
+    [
+      ['Start', 0, 3],
+      ['Item', 0, 1],
+    ]
+  );
+});
+
 test('spans: tokens that are only whitespace are not part of a span', () => {
   const g = ohm.grammar(`
     G {

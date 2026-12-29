@@ -3,11 +3,11 @@ import fc from 'fast-check';
 import {TargetHeights} from './analysis.ts';
 import type {Target} from './analysis.ts';
 import {enumerateMutationSites, isMinor} from './coverage.ts';
-import {GrammarGenerator, makeMatchPredicate} from './generator.ts';
+import {GrammarGenerator, makeMatchPredicate, plainSpace} from './generator.ts';
 import {isSyntactic, makeApply} from './pexprs.ts';
 import type {GrammarLike} from './pexprs.ts';
 import {grammarAlphabet} from './nearMiss.ts';
-import {TreeParser} from './spans.ts';
+import {treeParser} from './spans.ts';
 import type {ParseNode} from './spans.ts';
 import {forEachMark, render} from './tree.ts';
 
@@ -62,11 +62,11 @@ export function coveringSuite(
   if (!startRule) {
     throw new Error('Grammar has no default start rule; please specify `startRule`');
   }
-  // For readability: a single space between tokens.
+  // For readability: a single space between tokens (if allowed).
   const gen = new GrammarGenerator(grammar, {
     startRule,
     targeted: true,
-    overrides: {spaces: fc.constant(' ')},
+    overrides: {spaces: fc.constant(plainSpace(grammar))},
   });
   const accepts = makeMatchPredicate(grammar, startRule);
   const attempts = opts.attempts ?? 20;
@@ -171,7 +171,7 @@ export function boundarySuite(
   // Mutated constraints.
   const gen = new GrammarGenerator(grammar, {
     startRule,
-    overrides: {spaces: fc.constant(' ')},
+    overrides: {spaces: fc.constant(plainSpace(grammar))},
   });
   const app = makeApply(grammar, startRule);
   for (const site of enumerateMutationSites(grammar, gen.analysis, app)) {
@@ -203,12 +203,13 @@ export function boundarySuite(
   // Word substitutions: once for each (lexical rule, word) pair, in each
   // context (parent rule). Also, line breaks at each token boundary.
   const words = grammarAlphabet(grammar).filter(w => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(w));
-  const parser = new TreeParser(grammar, startRule);
+  const parse = treeParser(grammar, startRule);
   const done = new Set<string>();
   for (const s of covering.examples) {
-    const root = parser.parse(s);
+    const root = parse(s);
     if (!root) continue;
     const visit = (node: ParseNode, parent: string) => {
+      if (node.rule === undefined) return;
       if (!isSyntactic(node.rule) && node.end > node.start) {
         for (const w of words) {
           const key = `${parent} ${node.rule} ${w}`;

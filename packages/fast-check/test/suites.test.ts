@@ -66,3 +66,15 @@ test('conformanceExamples: the covering suite, then the boundary suite', () => {
   assert.deepEqual(examples.slice(0, covering.length), covering);
   assert.deepEqual(examples.slice(covering.length), boundarySuite(arith as any));
 });
+
+test('conformanceExamples: grammars that override `spaces`', () => {
+  for (const spaces of ['(~"\\n" space)*', '" "*', '"_"*', '""']) {
+    const g = ohm.grammar(`G { Start = ("a" | "b") "c"+  spaces := ${spaces} }`);
+    const valid = conformanceExamples(g as any).filter(s => g.match(s).succeeded());
+    for (const c of ['a', 'b'])
+      assert.ok(
+        valid.some(s => s.startsWith(c)),
+        `${spaces}: ${c}`
+      );
+  }
+});
