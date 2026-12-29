@@ -86,6 +86,8 @@ test('assertConformance: random inputs are parsed in batches too', () => {
     }
   );
   for (const opts of [{}, {seed: 1, numRuns: 300}]) assertConformance(pairs, parse, opts);
-  assert.equal(batches, 2);
+  // Skipping an input that can't be encoded must keep the batch in sync.
+  assertConformance(pairs, parse, {offsetUnit: 'utf8', examples: [['\ud800']], numRuns: 0});
+  assert.equal(batches, 3);
   assert.equal(single, 0);
 });

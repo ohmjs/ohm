@@ -25,10 +25,14 @@ export function conformanceExamples(grammar: GrammarLike, startRule?: string): s
   return grammarExamples(grammar, {startRule});
 }
 
+// Unpaired surrogates can't be represented in UTF-8.
+function canCheck(reference: Reference, input: string): boolean {
+  return reference.offsetUnit !== 'utf8' || !/\p{Surrogate}/u.test(input);
+}
+
 function check(reference: Reference, parse: Parser) {
   return (input: string) => {
-    // Unpaired surrogates can't be represented in UTF-8.
-    if (reference.offsetUnit === 'utf8' && /\p{Surrogate}/u.test(input)) return;
+    if (!canCheck(reference, input)) return;
     const failure = checkInput(input, reference.run(input), parse, reference.comparison);
     if (failure) throw new Error(failure.message);
   };
@@ -44,6 +48,7 @@ export function conformanceProperty(
   const checkOne = check(reference, parse);
   return fc.property(conformanceInputs(grammar, opts), input => {
     if (!parse.batch) return checkOne(input);
+    if (!canCheck(reference, input)) return;
     checkBatch(parse, [input], run => check(reference, run)(input));
   });
 }
@@ -67,6 +72,8 @@ export function assertConformance(
     const sample = fc.sample(fc.tuple(random), params).map(([s]) => s);
     batch = [...inputs, ...sample];
   }
+
+  if (parse.batch && offsetUnit === 'utf8') batch = batch.filter(s => canCheck(reference, s));
 
   // fast-check counts examples toward numRuns. Keep the two budgets independent.
   checkBatch(parse, batch, run => {

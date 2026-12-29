@@ -22,11 +22,14 @@ export function checkBatch(
   if (!parse.batch) return check(parse);
   const exits = new Set<string>();
   const results = parse.batch(inputs, message => exits.add(message));
-  const byInput = new Map(inputs.map((s, i) => [s, results[i]]));
+  // Replay results in order: identical inputs can have different results.
+  // If fast-check starts shrinking, run the new inputs individually.
+  let next = 0;
   try {
     check(input => {
-      const result = byInput.get(input);
-      return result ? result() : parse(input);
+      if (inputs[next] === input) return results[next++]();
+      next = inputs.length;
+      return parse(input);
     });
   } catch (e) {
     if (!exits.size) throw e;

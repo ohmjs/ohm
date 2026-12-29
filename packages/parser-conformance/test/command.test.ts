@@ -4,6 +4,7 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 
 import fc from 'fast-check';
+import * as ohm from 'ohm-js-legacy';
 
 import {
   assertConformance,
@@ -39,6 +40,26 @@ test('commandParser', () => {
     messageOf(() => assertCorpus(corpus, command('keywordHash'))),
     /accepts an input that the grammar rejects/
   );
+});
+
+test('commandParser: checks each occurrence of a repeated input', () => {
+  const grammar = ohm.grammar('G { s = "1" }');
+  const corpus = buildCorpus(grammar, {numRuns: 0});
+  corpus.entries.push(...corpus.entries);
+  for (const results of [
+    [null, true],
+    [true, null],
+  ]) {
+    const parse = commandParser(process.execPath, [
+      '-e',
+      results.map(value => `console.log(${value})`).join(';'),
+    ]);
+    assert.throws(() => assertCorpus(corpus, parse), /fails on 1 of 2 inputs/);
+    assert.throws(
+      () => assertConformance(grammar, parse, {examples: [['1']], numRuns: 0}),
+      /Parser rejects an input that the grammar accepts: "1"/
+    );
+  }
 });
 
 test('commandParser: a command must exit successfully after its last result', () => {
