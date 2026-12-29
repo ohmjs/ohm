@@ -97,9 +97,13 @@ JSON to stdout: `null` for rejection, `true` for acceptance, or the AST when
 comparing trees. End each line with a newline and exit with status 0 at EOF.
 
 The program gets up to 1,000 inputs per batch. If it crashes or times out,
-the wrapper retries inputs with missing results individually to locate the
-failure. Flushing each line reduces retries. A command that fails after writing
-all its results still fails the check.
+the wrapper retries inputs one at a time, starting with the last input that
+got a result. A parser can crash while cleaning up after writing that result.
+Flushing each line reduces retries if the program loses buffered output.
+
+The check compares results even if the command exits unsuccessfully. It reports
+the exit alongside any disagreements. If the failure doesn't recur on a single
+input, the report identifies it as a batch failure.
 
 ## Saving and reusing a corpus
 

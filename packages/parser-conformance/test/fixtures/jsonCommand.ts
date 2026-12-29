@@ -1,6 +1,7 @@
 // `fastJson` as a separate program, for testing `commandParser`.
-// Usage: node jsonCommand.ts [bug | crash | hang | truncated]
+// Usage: node jsonCommand.ts [bug | crash | crashAfter | wrongExit | batchExit | hang | truncated]
 
+import {writeSync} from 'node:fs';
 import readline from 'node:readline';
 
 import {fastJson, JSON_BUGS} from './fastJson.ts';
@@ -15,6 +16,12 @@ for await (const line of readline.createInterface({input: process.stdin})) {
   if (input === '[null]' && mode === 'crash') process.kill(process.pid, 'SIGKILL');
   if (input === '[null]' && mode === 'hang') for (;;);
   if (input === '[null]' && mode === 'truncated') continue;
-  out.push(`${JSON.stringify(fastJson(input, bug))}\n`);
+  const result = mode === 'wrongExit' && input === '[1]' ? null : fastJson(input, bug);
+  out.push(`${JSON.stringify(result)}\n`);
+  if (mode === 'crashAfter' && input === '[null]') {
+    writeSync(1, out.join(''));
+    process.kill(process.pid, 'SIGKILL');
+  }
 }
 process.stdout.write(out.join(''));
+if (mode === 'wrongExit' || (mode === 'batchExit' && out.length > 1)) process.exitCode = 1;

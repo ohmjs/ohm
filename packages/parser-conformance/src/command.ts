@@ -1,23 +1,39 @@
 import {spawnSync} from 'node:child_process';
 
-import {jsonLine} from './compare.ts';
+import {jsonLine, show} from './compare.ts';
 
 /** A parser under test. It returns null to reject an input. */
 export interface Parser {
   (input: string): unknown;
   /**
    * Parses many inputs at once. For each one, returns a function that
-   * returns the result (or throws, if the parser crashed).
+   * returns the result (or throws if there was none). Use `reportExit` for
+   * command failures that don't invalidate a result.
    */
-  batch?: (inputs: string[]) => (() => unknown)[];
+  batch?: (inputs: string[], reportExit?: (message: string) => void) => (() => unknown)[];
 }
 
-/** Returns a version of `parse` that has already run on `inputs`, if it supports batches. */
-export function runAll(parse: Parser, inputs: string[]): (input: string) => unknown {
-  if (!parse.batch) return parse;
-  const results = parse.batch(inputs);
+/** Check all available results before reporting any additional command failures. */
+export function checkBatch(
+  parse: Parser,
+  inputs: string[],
+  check: (run: Parser) => void
+): void {
+  if (!parse.batch) return check(parse);
+  const exits = new Set<string>();
+  const results = parse.batch(inputs, message => exits.add(message));
   const byInput = new Map(inputs.map((s, i) => [s, results[i]]));
-  return input => (byInput.get(input) ?? (() => parse(input)))();
+  try {
+    check(input => {
+      const result = byInput.get(input);
+      return result ? result() : parse(input);
+    });
+  } catch (e) {
+    if (!exits.size) throw e;
+    const message = e instanceof Error ? e.message : String(e);
+    throw new Error([message, ...exits].join('\n\n'), {cause: e});
+  }
+  if (exits.size) throw new Error([...exits].join('\n\n'));
 }
 
 export interface CommandOptions {
@@ -66,9 +82,8 @@ export function commandParser(
       );
     }
     if (code === 'ETIMEDOUT') {
-      if (lines.length === inputs.length)
-        throw new Error(`${command} did not exit after ${timeout} ms`);
-      return {lines, error: `no result after ${timeout} ms`};
+      const what = lines.length === inputs.length ? `${command} did not exit` : 'no result';
+      return {lines, error: `${what} after ${timeout} ms`};
     }
     if (r.signal || r.status !== 0) {
       const how = r.signal ? `was killed by ${r.signal}` : `exited with status ${r.status}`;
@@ -77,7 +92,6 @@ export function commandParser(
       if (err.length > 6) err.splice(3, err.length - 6, '...');
       const stderr = err.join('\n');
       const error = `${command} ${how}${stderr && `: ${stderr}`}`;
-      if (lines.length === inputs.length) throw new Error(error);
       return {lines, error};
     }
     if (lines.length < inputs.length) {
@@ -96,25 +110,41 @@ export function commandParser(
     }
   };
 
-  const batch = (inputs: string[]): (() => unknown)[] => {
+  const throwExit = (message: string) => {
+    throw new Error(message);
+  };
+  const batch = (inputs: string[], reportExit: (message: string) => void = throwExit) => {
     const results: (() => unknown)[] = [];
     while (results.length < inputs.length) {
       const first = results.length;
-      const {lines, error} = run(inputs.slice(first, first + BATCH_SIZE));
+      const chunk = inputs.slice(first, first + BATCH_SIZE);
+      const batchResult = run(chunk);
+      const {lines, error} = batchResult;
       results.push(...lines.map(resultOf));
-      // If it crashed, some of its output may have been lost (in a buffer). So
-      // go on one input at a time, until we get to the one that's responsible.
-      const end = Math.min(first + BATCH_SIZE, inputs.length);
-      for (let failed = !error; !failed && results.length < end; ) {
-        const single = run([inputs[results.length]]);
-        failed = !!single.error;
-        results.push(
-          single.error
-            ? () => {
-                throw new Error(single.error);
-              }
-            : resultOf(single.lines[0])
-        );
+      if (!error) continue;
+
+      // The command may have crashed after printing a result, or lost
+      // buffered output. Start with the last result and keep it for comparison.
+      let reproduced = false;
+      for (let i = Math.max(0, lines.length - 1); i < chunk.length; i++) {
+        const single = chunk.length === 1 ? batchResult : run([chunk[i]]);
+        const alreadyPrinted = i < lines.length;
+        if (!alreadyPrinted && single.lines.length) results.push(resultOf(single.lines[0]));
+        if (!single.error) continue;
+        const reason = single.error;
+        if (alreadyPrinted || single.lines.length) {
+          reportExit(`Command failed on ${show(chunk[i])}: ${reason}`);
+        } else {
+          results.push(() => throwExit(reason));
+        }
+        reproduced = true;
+        break;
+      }
+      if (!reproduced) {
+        const last = lines.length
+          ? ` after writing a result for ${show(chunk[lines.length - 1])}`
+          : '';
+        reportExit(`Command failed in a batch${last}: ${error}\nIndividual retries passed.`);
       }
     }
     return results;

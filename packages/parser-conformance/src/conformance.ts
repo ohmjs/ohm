@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 
-import {runAll} from './command.ts';
+import {checkBatch} from './command.ts';
 import type {Parser} from './command.ts';
 import {checkInput} from './compare.ts';
 import {WIDE_CHARS, grammarExamples} from './examples.ts';
@@ -41,7 +41,11 @@ export function conformanceProperty(
   opts: ReferenceOptions = {}
 ): fc.IPropertyWithHooks<[string]> {
   const reference = makeReference(grammar, opts);
-  return fc.property(conformanceInputs(grammar, opts), check(reference, parse));
+  const checkOne = check(reference, parse);
+  return fc.property(conformanceInputs(grammar, opts), input => {
+    if (!parse.batch) return checkOne(input);
+    checkBatch(parse, [input], run => check(reference, run)(input));
+  });
 }
 
 /** Check examples first, then use fast-check to generate and shrink random inputs. */
@@ -55,17 +59,20 @@ export function assertConformance(
   const inputs = [...examples.map(([s]) => s), ...conformanceExamples(grammar, startRule)];
   const random = params.numRuns === 0 ? undefined : conformanceInputs(grammar, {startRule});
 
-  if (parse.batch) {
-    // Amortize process startup across examples and random inputs. Replay the
-    // sample with the same seed; runAll falls back to single calls for shrinks.
+  let batch = inputs;
+  if (parse.batch && random) {
+    // Share process startup across examples and random inputs. Replay the
+    // sample with the same seed; checkBatch runs shrinks individually.
     params.seed ??= Math.floor(Math.random() * 2 ** 31);
-    const sample = random ? fc.sample(fc.tuple(random), params).map(([s]) => s) : [];
-    parse = runAll(parse, [...inputs, ...sample]);
+    const sample = fc.sample(fc.tuple(random), params).map(([s]) => s);
+    batch = [...inputs, ...sample];
   }
 
   // fast-check counts examples toward numRuns. Keep the two budgets independent.
-  const checkOne = check(reference, parse);
-  for (const input of inputs) checkOne(input);
-  if (random)
-    fc.assert(fc.property(random, checkOne), {includeErrorInReport: true, ...params});
+  checkBatch(parse, batch, run => {
+    const checkOne = check(reference, run);
+    for (const input of inputs) checkOne(input);
+    if (random)
+      fc.assert(fc.property(random, checkOne), {includeErrorInReport: true, ...params});
+  });
 }

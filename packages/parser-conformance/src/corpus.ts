@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 
-import {runAll} from './command.ts';
+import {checkBatch} from './command.ts';
 import type {Parser} from './command.ts';
 import {checkInput, jsonLine} from './compare.ts';
 import type {Comparison, Failure} from './compare.ts';
@@ -108,12 +108,16 @@ export function assertCorpus(
   parse: Parser,
   opts: {maxFailures?: number} = {}
 ): void {
+  checkBatch(
+    parse,
+    corpus.entries.map(e => e.input),
+    run => checkEntries(corpus, run, opts.maxFailures ?? 10)
+  );
+}
+
+function checkEntries(corpus: Corpus, run: Parser, maxFailures: number): void {
   const byCategory = new Map<string, {input: string; failure: Failure}>();
   let numFailures = 0;
-  const run = runAll(
-    parse,
-    corpus.entries.map(e => e.input)
-  );
   for (const {input, expected} of corpus.entries) {
     const failure = checkInput(input, expected, run, corpus.comparison);
     if (!failure) continue;
@@ -126,7 +130,7 @@ export function assertCorpus(
   if (numFailures === 0) return;
   const shown = [...byCategory.values()]
     .sort((a, b) => a.input.length - b.input.length)
-    .slice(0, opts.maxFailures ?? 10)
+    .slice(0, maxFailures)
     .map(({failure}) => failure.message);
   throw new Error(
     `Parser fails on ${numFailures} of ${corpus.entries.length} inputs. ` +

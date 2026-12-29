@@ -3,7 +3,15 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 
-import {assertConformance, assertCorpus, buildCorpus, commandParser} from '../index.ts';
+import fc from 'fast-check';
+
+import {
+  assertConformance,
+  assertCorpus,
+  buildCorpus,
+  commandParser,
+  conformanceProperty,
+} from '../index.ts';
 import {json, toAST} from './fixtures/json.ts';
 
 const g = json as any;
@@ -41,14 +49,63 @@ test('commandParser: a command must exit successfully after its last result', ()
   assert.throws(() => parse('1'), /exited with status 1/);
 });
 
-test('commandParser: crashes, hangs, and protocol errors', () => {
-  const inputs = ['1', '[2]', '[null]', '[4]'];
+function checkCommand(inputs: string[], mode: string, timeout?: number) {
   const corpus = buildCorpus(g, {toAST, numRuns: 0, inputs});
   corpus.entries.length = inputs.length;
-  const run = (mode: string, timeout?: number) =>
-    messageOf(() =>
-      assertCorpus(corpus, commandParser(process.execPath, [jsonCommand, mode], {timeout}))
-    );
+  return messageOf(() =>
+    assertCorpus(corpus, commandParser(process.execPath, [jsonCommand, mode], {timeout}))
+  );
+}
+
+test('commandParser: crashes after the last result', () => {
+  const message = checkCommand(['1', '[null]'], 'crashAfter');
+  assert.match(message, /"\[null\]"/);
+  assert.match(message, /SIGKILL/);
+});
+
+test('commandParser: crashes after an intermediate result', () => {
+  const inputs = ['1', '[null]', '[2]'];
+  const corpus = buildCorpus(g, {toAST, numRuns: 0, inputs});
+  corpus.entries.length = inputs.length;
+  corpus.entries[2].expected = null;
+  const parse = commandParser(process.execPath, [jsonCommand, 'crashAfter']);
+  const message = messageOf(() => assertCorpus(corpus, parse));
+  assert.match(message, /"\[null\]"/);
+  assert.match(message, /SIGKILL/);
+  assert.match(message, /Parser accepts an input that the grammar rejects: "\[2\]"/);
+});
+
+test('commandParser: preserves wrong results alongside exit errors', () => {
+  for (const inputs of [['[1]'], ['[1]', '2']]) {
+    const message = checkCommand(inputs, 'wrongExit');
+    assert.match(message, /Parser rejects an input that the grammar accepts: "\[1\]"/);
+    assert.match(message, /exited with status 1/);
+  }
+  const command = commandParser(process.execPath, [jsonCommand, 'wrongExit']);
+  const message = messageOf(() =>
+    assertConformance(g, command, {toAST, examples: [['[1]']], numRuns: 0})
+  );
+  assert.match(message, /Parser rejects an input that the grammar accepts: "\[1\]"/);
+  assert.match(message, /exited with status 1/);
+  const result = fc.check(conformanceProperty(g, command, {toAST}), {
+    examples: [['[1]']],
+    numRuns: 1,
+  });
+  assert.match(
+    String(result.errorInstance),
+    /Parser rejects .*"\[1\]".*exited with status 1/s
+  );
+});
+
+test('commandParser: a batch failure still counts if the retry succeeds', () => {
+  const message = checkCommand(['1', '2'], 'batchExit');
+  assert.match(message, /in a batch after writing a result for "2": .*exited with status 1/);
+  assert.match(message, /Individual retries passed/);
+});
+
+test('commandParser: crashes, hangs, and protocol errors', () => {
+  const inputs = ['1', '[2]', '[null]', '[4]'];
+  const run = (mode: string, timeout?: number) => checkCommand(inputs, mode, timeout);
   // It's blamed on the right input, even though all of the output was lost.
   assert.match(
     run('crash'),
@@ -59,5 +116,5 @@ test('commandParser: crashes, hangs, and protocol errors', () => {
     /fails on 1 of 4 .*\n\nParser threw on "\[null\]".*no result after/s
   );
   assert.match(run('truncated'), /wrote only 3 lines of output for 4 inputs/);
-  assert.throws(() => assertCorpus(corpus, commandParser('/no/such/parser')), /ENOENT/);
+  assert.throws(() => commandParser('/no/such/parser')('1'), /ENOENT/);
 });
