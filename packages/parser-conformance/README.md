@@ -80,11 +80,30 @@ means rejection. Nested `null` values are fine.
   bytes, set `offsetUnit: 'utf8'`. This converts every integer property named
   `start` or `end` in the **expected** AST. Array elements aren't converted.
 
-If the language has a standard AST, such as [ESTree](https://github.com/estree/estree)
-for JavaScript, consider using it. You can then check your Ohm semantics against
-existing parsers before relying on them. For an example, see
-[the ESTree semantics for ES5](examples/es5-estree.ts) and
-[the comparison with Acorn](examples/es5-vs-acorn.ts).
+### Example: JavaScript and ESTree
+
+A standard AST lets you check the reference itself against an independent
+parser. For example, [the ES5 semantics](examples/es5-estree.ts) produce
+[ESTree](https://github.com/estree/estree) nodes with source offsets:
+
+```ts
+import {es5, toESTree} from './examples/es5-estree.ts';
+
+assertConformance(es5, myParser, {toAST: toESTree});
+```
+
+To compare the reference with [Acorn](https://github.com/acornjs/acorn),
+run this from `packages/parser-conformance`:
+
+```sh
+node --stack-size=2048 examples/es5-vs-acorn.ts 1 3000
+```
+
+This runs 3,000 random inputs with seed 1. The larger stack lets Ohm parse
+deeply nested examples. The script also checks generated examples,
+hand-written cases, and Underscore.js. See
+[the experiment notes](EXPERIMENTS.md#does-acorn-agree-with-the-es5-reference)
+for how it handles differences between the parsers.
 
 ## Testing parsers written in other languages
 

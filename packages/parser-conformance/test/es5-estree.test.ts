@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {checkAcorn, extraInputs, isKnownDifference} from '../examples/es5-vs-acorn.ts';
+import {checkAcorn, extraInputs} from '../examples/es5-vs-acorn.ts';
 import {es5, toESTree} from '../examples/es5-estree.ts';
 import type {Corpus} from '../index.ts';
 import {conformanceExamples} from '../src/conformance.ts';
@@ -17,24 +17,18 @@ const corpusOf = (inputs: string[]): Corpus => ({
   entries: inputs.map(input => ({input, expected: parse(input)})),
 });
 
-test('ESTree reference: positions', () => {
-  const texts = (input: string) => {
-    const ans: string[] = [];
-    JSON.stringify(parse(input), (_, v) => {
-      if (v?.type) ans.push(`${v.type} ${input.slice(v.start, v.end)}`);
-      return v;
-    });
-    return ans.slice(1); // Without the Program.
-  };
-  // An automatically inserted semicolon isn't part of the statement, or what contains it.
-  assert.deepEqual(texts('if (a) (b) //;\n c ;'), [
-    'IfStatement if (a) (b)',
-    'Identifier a',
-    'ExpressionStatement (b)',
-    'Identifier b',
-    'ExpressionStatement c ;',
-    'Identifier c',
-  ]);
+test('ESTree positions: parentheses, comments and inserted semicolons', () => {
+  const input = ' if (a) (b) //;\n c ; ';
+  const program = parse(input);
+  const [branch, next] = program.body;
+  const text = (n: {start: number; end: number}) => input.slice(n.start, n.end);
+  assert.equal(text(program), input);
+  assert.equal(text(branch), 'if (a) (b)');
+  assert.equal(text(branch.test), 'a');
+  assert.equal(text(branch.consequent), '(b)');
+  assert.equal(text(branch.consequent.expression), 'b');
+  assert.equal(text(next), 'c ;');
+  assert.equal(text(next.expression), 'c');
 });
 
 test('ESTree reference: values', () => {
@@ -49,34 +43,51 @@ test('ESTree reference: values', () => {
   assert.deepEqual(values('/[/]/g')[0].regex, {pattern: '[/]', flags: 'g'});
 });
 
-test('ESTree reference: agrees with acorn', () => {
-  checkAcorn(corpusOf(extraInputs));
-  // A sample, to save time. For all of them, run `examples/es5-vs-acorn.ts`.
+test('ESTree reference: round a long octal literal only once', () => {
+  const input = '04000000000000000011';
+  assert.equal(parse(input).body[0].expression.value, Number(`0o${input}`));
+  checkAcorn(corpusOf([input]));
+});
+
+test('a Unicode character inside a string cannot hide an AST mismatch', () => {
+  const corpus = corpusOf(['"\u1885"']);
+  corpus.entries[0].expected = {type: 'Wrong'};
+  assert.throws(() => checkAcorn(corpus), /expected "Wrong", got "Program"/);
+});
+
+test('ESTree reference: agrees with Acorn', () => {
+  assert.equal(checkAcorn(corpusOf(extraInputs)).accepted, extraInputs.length);
+  // The standalone script checks the full set of examples.
   const sample = conformanceExamples(es5).filter((_, i) => i % 20 === 0);
   checkAcorn(corpusOf(sample));
 });
 
-test('ESTree reference: the extra inputs are all valid', () => {
-  for (const s of extraInputs) {
-    assert.notEqual(parse(s), null, s);
-    assert.ok(!isKnownDifference(s), s);
+test('known differences between Acorn and the grammar', () => {
+  const ohmOnly = [
+    'a() = 1',
+    'break',
+    'return',
+    '/a/x',
+    'for (var a = 1 in b);',
+    'a\n/)/',
+    '3in a',
+    'a * default\u{1D491}',
+  ];
+  const acornOnly = ['08', '"\\8"', '"\\68"', '"\\019"', 'a = 09.5', '\u1885'];
+  const corpus = corpusOf([...ohmOnly, ...acornOnly]);
+  for (const {input, expected} of corpus.entries) {
+    assert.equal(expected !== null, ohmOnly.includes(input), input);
   }
+  assert.equal(checkAcorn(corpus).skipped, corpus.entries.length);
 });
 
-test('known differences between acorn and the grammar', () => {
-  for (const s of ['a() = 1', 'break', 'return', '/a/x', 'for (var a = 1 in b);', 'a\n/)/']) {
-    assert.notEqual(parse(s), null, s);
-    assert.ok(isKnownDifference(s), s);
-  }
-  // This took exponential time.
-  assert.ok(!isKnownDifference(`)\n${'//'.repeat(1000)}${'/*a*/ '.repeat(1000)}`));
-  assert.ok(isKnownDifference('3in a'));
-  // Acorn's error is about the keyword, not the letter that it doesn't allow.
-  assert.ok(isKnownDifference('a * default\u{1D491}'));
-  assert.ok(!isKnownDifference('a * default + \u00e9'));
-  for (const s of ['08', '"\\8"', 'a = 09.5']) {
-    assert.equal(parse(s), null, s);
-    assert.ok(isKnownDifference(s), s);
-  }
-  for (const s of ['a = 1', 'a b', 'var if']) assert.ok(!isKnownDifference(s), s);
+test('count matching rejections even if the input resembles a known difference', () => {
+  const inputs = ['a * default + \u00e9', 'a b', 'var if', 'return )', '08 +'];
+  assert.equal(checkAcorn(corpusOf(inputs)).rejected, inputs.length);
+});
+
+test('the slash check handles long runs of comments without backtracking', () => {
+  const corpus = corpusOf([`)\n${'//'.repeat(1000)}${'/*a*/ '.repeat(1000)}`]);
+  corpus.entries[0].expected = {};
+  assert.throws(() => checkAcorn(corpus), /Parser rejects/);
 });

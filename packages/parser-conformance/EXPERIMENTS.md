@@ -50,22 +50,49 @@ versions. These timings exclude running the parser under test.
 
 ## Does Acorn agree with the ES5 reference?
 
-[`examples/es5-estree.ts`](examples/es5-estree.ts) defines Ohm semantics that produce
-an ESTree AST. [`examples/es5-vs-acorn.ts`](examples/es5-vs-acorn.ts) compares them
-with Acorn, to find mistakes in the reference itself. Both produced the same AST for
-every input that both accept, including files from 168 npm packages.
+[The ES5 reference](examples/es5-estree.ts) uses `ES5Lax`, which applies the
+reserved word rules for non-strict code. [The comparison script](examples/es5-vs-acorn.ts)
+parses each input with Acorn in ES5 script mode. When both parsers accept an
+input, it compares the trees, including source offsets and literal text.
+It removes Acorn's `sourceType` and boolean `expression` fields and converts
+regular expression values and non-finite numbers to `null` for JSON.
 
-They disagree about whether to accept some inputs, which the comparison skips:
+Run `node --stack-size=2048 examples/es5-vs-acorn.ts [seed] [numRuns]` from this package.
+The defaults are seed 0 and 1,000 random inputs. The script reports matching
+trees, inputs both parsers reject, and skipped disagreements separately.
 
-- Early errors, like `return` outside a function, which we don't expect the grammar to
-  catch.
-- Acorn accepts `08` and `"\8"`, like JavaScript engines do, but ES5 doesn't.
-- `for (var a = 1 in b);` is valid in ES5, but Acorn rejects it.
-- The grammar accepts a regular expression on a new line after an expression, where
-  JavaScript would treat its first `/` as division. E.g. `a`, then `/)/`.
-- The grammar accepts an identifier character right after a number, as in `3in a`.
-- The grammar accepts letters outside the BMP in identifiers, which ES5 doesn't.
-  A few other differences come from the version of Unicode.
+With Node 25.6.1 and Acorn 8.15.0, four runs of 3,000 random inputs each
+gave the following results. Each run also included the generated examples,
+the hand-written cases, and Underscore.js. The deepest examples can vary
+with the available stack.
+
+| Seed | Matching ASTs | Both rejected | Skipped disagreements |
+| --- | ---: | ---: | ---: |
+| 1 | 7,187 | 4,236 | 775 |
+| 2 | 7,221 | 4,212 | 776 |
+| 3 | 7,254 | 4,176 | 734 |
+| 4 | 7,256 | 4,163 | 774 |
+
+### Which disagreements does the script skip?
+
+Only disagreements about acceptance can be skipped. The script uses Acorn's
+error messages and patterns in the input to recognize these cases:
+
+- Acorn checks early errors such as `return` outside a function. It also checks
+  regular expression syntax and flags.
+- Acorn accepts `08`, `"\8"`, and `"\68"` in non-strict code. The grammar
+  rejects them. Acorn reads `"\68"` as the escape `\6` followed by `8`.
+- ES5 allows `for (var a = 1 in b);`, but Acorn rejects it.
+- The grammar can insert a semicolon before a slash that JavaScript treats as
+  division. For example, it accepts `a` followed by `/)/` on the next line.
+- The grammar accepts an identifier immediately after a number, as in `3in a`.
+- The grammar accepts some letters outside the Basic Multilingual Plane in
+  identifiers. The parsers also use different Unicode tables.
+
+These checks are approximate. Other differences still fail the comparison.
+For example, `ES5Lax` doesn't enforce strict mode after `"use strict"`.
+Acorn 8.15.0 and the reference also round `0x200000000000011` differently.
+The reference uses JavaScript's `Number` conversion for hexadecimal literals.
 
 ## Other checks
 

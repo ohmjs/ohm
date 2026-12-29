@@ -1,26 +1,25 @@
-// A reference implementation of an ES5 parser: the grammar in examples/ecmascript,
-// and an operation that produces an ESTree AST.
+// Convert a match of the ES5 grammar to a JSON tree for comparison with Acorn.
 //
-// It follows the ESTree spec for ES5 (https://github.com/estree/estree/blob/master/es5.md),
-// with positions as `start` and `end`, and the source text of literals as `raw`,
-// like most parsers. Some details that the spec leaves open:
+// We use https://github.com/estree/estree/blob/master/es5.md with `raw` for
+// literal source text and half-open UTF-16 offsets (`start`, `end`).
 //
-// - Parentheses aren't part of the expression inside them, but they are part of
-//   the nodes around it. E.g. in `(a).b`, `a` starts at 1, and `(a).b` at 0.
-// - A statement ends after its semicolon. If that was inserted automatically, it
-//   ends at its last token.
-// - A `Program` is the entire input, including any space around it.
-// - The function of a getter or setter starts at its parameter list.
-// - The value of a literal is null if JSON can't represent it: for regular
-//   expressions, and numbers that are too big (like `1e999`).
+// - Parentheses belong to the enclosing node. In `(a).b`, `a` starts at 1
+//   and the member expression starts at 0.
+// - A statement includes an explicit semicolon. With automatic semicolon
+//   insertion it ends at the last token, before any whitespace or comments.
+// - Program spans the entire input, including leading and trailing whitespace.
+// - A getter or setter's function starts at the opening parenthesis.
+// - Regular expressions and non-finite numbers have `value: null`. We keep
+//   the pattern and flags in `regex`.
 
 import fs from 'node:fs';
 
 import * as ohm from 'ohm-js-legacy';
+import type {Node as CST} from 'ohm-js-legacy';
 
 const grammarUrl = new URL('../../../examples/ecmascript/src/es5.ohm', import.meta.url);
 
-/** With the reserved words of non-strict code. */
+/** ES5Lax uses the reserved words for non-strict code. */
 export const es5 = ohm.grammars(fs.readFileSync(grammarUrl, 'utf-8')).ES5Lax;
 
 interface Node {
@@ -30,45 +29,37 @@ interface Node {
   [prop: string]: any;
 }
 
-const startOf = (n: any): number => n.source.startIdx;
-const endOf = (n: any): number => n.source.endIdx;
+const startOf = (n: CST): number => n.source.startIdx;
+const endOf = (n: CST): number => n.source.endIdx;
 
-/** An AST node that starts and ends where the CST node `n` does. */
-const node = (n: any, type: string, props: object): Node => ({
+/** Most AST nodes span the same text as the corresponding Ohm node. */
+const node = (n: CST, type: string, props: object, end = endOf(n)): Node => ({
   type,
   start: startOf(n),
-  end: endOf(n),
+  end,
   ...props,
 });
 
-/** A statement that ends with the semicolon `sc`, or else after `last`. */
-const statement = (n: any, type: string, last: any, sc: any, props: object): Node => ({
-  ...node(n, type, props),
-  end: sc.isSemicolon() ? endOf(sc) : endOf(last),
-});
-
-/** A node that ends where its last child does, e.g. a statement with a body. */
-const endingWith = (last: Node, n: any, type: string, props: object): Node => ({
-  ...node(n, type, props),
-  end: last.end,
-});
+const statement = (n: CST, type: string, last: CST, sc: CST, props: object): Node =>
+  node(n, type, props, endOf(sc.isSemicolon() ? sc : last));
 
 /** For an optional CST node: its AST, or null. */
-const optional = (opt: any): Node | null => opt.children[0]?.toESTree() ?? null;
-const all = (nodes: any[]): Node[] => nodes.map(n => n.toESTree());
-const items = (list: any): Node[] => all(list.asIteration().children);
+const optional = (opt: CST): Node | null => opt.children[0]?.toESTree() ?? null;
+const all = (nodes: CST[]): Node[] => nodes.map(n => n.toESTree());
+const items = (list: CST): Node[] => all(list.asIteration().children);
 
-const binary = (type: string) =>
-  function (this: any, left: any, op: any, right: any) {
+const binary = (type: string): ohm.Action<Node> =>
+  function (left, op, right) {
     const operator = op.sourceString;
     return node(this, type, {operator, left: left.toESTree(), right: right.toESTree()});
   };
-const unary = (type: string) =>
-  function (this: any, op: any, argument: any) {
+const binaryExpression = binary('BinaryExpression');
+const unary = (type: string): ohm.Action<Node> =>
+  function (op, argument) {
     const operator = op.sourceString;
     return node(this, type, {operator, prefix: true, argument: argument.toESTree()});
   };
-const postfix = function (this: any, argument: any, _spaces: any, op: any) {
+const postfix: ohm.Action<Node> = function (argument, _spaces, op) {
   const operator = op.sourceString;
   return node(this, 'UpdateExpression', {
     operator,
@@ -76,44 +67,52 @@ const postfix = function (this: any, argument: any, _spaces: any, op: any) {
     argument: argument.toESTree(),
   });
 };
-const member = (computed: boolean) =>
-  function (this: any, object: any, _open: any, property: any, _close?: any) {
-    const props = {object: object.toESTree(), property: property.toESTree(), computed};
-    return node(this, 'MemberExpression', props);
-  };
-const computedMember = function (this: any, object: any, open: any, prop: any, close: any) {
-  return member(true).call(this, object, open, prop, close);
+const member = (n: CST, object: CST, property: CST, computed: boolean) =>
+  node(n, 'MemberExpression', {
+    object: object.toESTree(),
+    property: property.toESTree(),
+    computed,
+  });
+const computedMember: ohm.Action<Node> = function (object, _open, prop, _close) {
+  return member(this, object, prop, true);
 };
-const namedMember = function (this: any, object: any, dot: any, prop: any) {
-  return member(false).call(this, object, dot, prop);
+const namedMember: ohm.Action<Node> = function (object, _dot, prop) {
+  return member(this, object, prop, false);
 };
-const call = function (this: any, callee: any, args: any) {
+const call: ohm.Action<Node> = function (callee, args) {
   const props = {callee: callee.toESTree(), arguments: args.toList()};
   return node(this, 'CallExpression', props);
 };
 /** A statement that ends with another one, which is its `body`. */
-const withBody = (n: any, type: string, props: object, bodyNode: any): Node => {
+const withBody = (n: CST, type: string, props: object, bodyNode: CST): Node => {
   const body = bodyNode.toESTree();
-  return endingWith(body, n, type, {...props, body});
+  return node(n, type, {...props, body}, body.end);
 };
-const forStatement = (n: any, init: Node | null, test: any, update: any, body: any): Node => {
+const forStatement = (n: CST, init: Node | null, test: CST, update: CST, body: CST): Node => {
   const props = {init, test: optional(test), update: optional(update)};
   return withBody(n, 'ForStatement', props, body);
 };
-const jump = (type: string) =>
-  function (this: any, keyword: any, _spaces: any, label: any, sc: any) {
+const jump = (type: string): ohm.Action<Node> =>
+  function (keyword, _spaces, label, sc) {
     const last = label.children[0] ?? keyword;
     return statement(this, type, last, sc, {label: optional(label)});
   };
 
-const switchCase = (n: any, test: Node | null, colon: any, body: any): Node => {
+const switchCase = (n: CST, test: Node | null, colon: CST, body: CST): Node => {
   const consequent = all(body.children);
   const end = consequent.at(-1)?.end ?? endOf(colon);
-  return {...node(n, 'SwitchCase', {test, consequent}), end};
+  return node(n, 'SwitchCase', {test, consequent}, end);
 };
 
+const tryStatement = (n: CST, block: CST, handler: CST | null, finalizer: CST | null) =>
+  node(n, 'TryStatement', {
+    block: block.toESTree(),
+    handler: handler?.toESTree() ?? null,
+    finalizer: finalizer?.toESTree() ?? null,
+  });
+
 /** A `VariableDeclaration`, without its semicolon. */
-const variables = (keyword: any, last: any, declarations: Node[]): Node => ({
+const variables = (keyword: CST, last: CST, declarations: Node[]): Node => ({
   type: 'VariableDeclaration',
   start: startOf(keyword),
   end: endOf(last),
@@ -132,7 +131,7 @@ function withDirectives(body: Node[]): Node[] {
   return body;
 }
 
-const functionBody = (open: any, body: any, close: any): Node => ({
+const functionBody = (open: CST, body: CST, close: CST): Node => ({
   type: 'BlockStatement',
   start: startOf(open),
   end: endOf(close),
@@ -141,10 +140,10 @@ const functionBody = (open: any, body: any, close: any): Node => ({
 
 /** A getter or setter. */
 const accessor = (
-  n: any,
+  n: CST,
   kind: string,
-  key: any,
-  paren: any,
+  key: CST,
+  paren: CST,
   params: Node[],
   body: Node
 ): Node => {
@@ -159,11 +158,14 @@ const accessor = (
   return node(n, 'Property', {key: key.toESTree(), value, kind});
 };
 
-const functionNode = (n: any, type: string, id: any, params: any, body: Node): Node =>
+const functionNode = (n: CST, type: string, id: CST | null, params: CST, body: Node): Node =>
   node(n, type, {id: id?.toESTree() ?? null, params: items(params), body});
 
-const literal = (n: any, value: unknown): Node =>
+const literal = (n: CST, value: unknown): Node =>
   node(n, 'Literal', {value, raw: n.sourceString});
+
+const numberLiteral = (n: CST, value = Number(n.sourceString)) =>
+  literal(n, Number.isFinite(value) ? value : null);
 
 const ESCAPES: Record<string, string> = {
   b: '\b',
@@ -176,14 +178,14 @@ const ESCAPES: Record<string, string> = {
 
 const semantics = es5.createSemantics();
 
-/** Whether a semicolon is really there, i.e., it isn't inserted automatically. */
+/** Only an explicit semicolon contributes to the statement's end offset. */
 semantics.addOperation<boolean>('isSemicolon', {
   sc(_spaces, end) {
     return end.sourceString === ';';
   },
 });
 
-/** The value of (part of) a string, or an identifier's name. */
+/** Decode escapes in strings and identifiers. */
 semantics.addOperation<string>('cooked', {
   _terminal() {
     return this.sourceString;
@@ -223,13 +225,19 @@ semantics.addOperation<string>('cooked', {
   },
 });
 
-/** For rules that produce a list of nodes, rather than a single one. */
+/** Rules that produce a list of nodes. */
 semantics.addOperation<Node[]>('toList', {
   Arguments(_open, args, _close) {
     return items(args);
   },
   FunctionBody(_directives, elements) {
     return withDirectives(all(elements.children));
+  },
+  CaseBlock_withDefault(_open, before, fallback, after, _close) {
+    return all([...before.children, fallback, ...after.children]);
+  },
+  CaseBlock_withoutDefault(_open, cases, _close) {
+    return all(cases.children);
   },
 });
 
@@ -257,16 +265,13 @@ semantics.addOperation<Node | null>('toESTree', {
     return literal(this, value.sourceString === 'true');
   },
   octalIntegerLiteral(_zero, digits) {
-    const value = [...digits.sourceString].reduce((n, d) => n * 8 + Number(d), 0);
-    return literal(this, Number.isFinite(value) ? value : null);
+    return numberLiteral(this, parseInt(digits.sourceString, 8));
   },
   hexIntegerLiteral(_prefix, _digits) {
-    const value = Number(this.sourceString);
-    return literal(this, Number.isFinite(value) ? value : null);
+    return numberLiteral(this);
   },
   decimalLiteral(_) {
-    const value = Number(this.sourceString);
-    return literal(this, Number.isFinite(value) ? value : null);
+    return numberLiteral(this);
   },
   stringLiteral(_open, _chars, _close) {
     return literal(this, this.cooked());
@@ -283,7 +288,7 @@ semantics.addOperation<Node | null>('toESTree', {
   },
   ArrayLiteral(_open, list, _close) {
     const elements = items(list);
-    // What follows the last comma isn't an element, if there's nothing there.
+    // A trailing comma adds no element. Earlier elisions are holes.
     if (elements.at(-1) === null) elements.pop();
     return node(this, 'ArrayExpression', {elements});
   },
@@ -333,29 +338,29 @@ semantics.addOperation<Node | null>('toESTree', {
   UnaryExpression_bnot: unary('UnaryExpression'),
   UnaryExpression_lnot: unary('UnaryExpression'),
 
-  MultiplicativeExpression_mul: binary('BinaryExpression'),
-  MultiplicativeExpression_div: binary('BinaryExpression'),
-  MultiplicativeExpression_mod: binary('BinaryExpression'),
-  AdditiveExpression_add: binary('BinaryExpression'),
-  AdditiveExpression_sub: binary('BinaryExpression'),
-  ShiftExpression_lsl: binary('BinaryExpression'),
-  ShiftExpression_lsr: binary('BinaryExpression'),
-  ShiftExpression_asr: binary('BinaryExpression'),
-  RelationalExpression_lt: binary('BinaryExpression'),
-  RelationalExpression_gt: binary('BinaryExpression'),
-  RelationalExpression_le: binary('BinaryExpression'),
-  RelationalExpression_ge: binary('BinaryExpression'),
-  RelationalExpression_instanceOfExp: binary('BinaryExpression'),
+  MultiplicativeExpression_mul: binaryExpression,
+  MultiplicativeExpression_div: binaryExpression,
+  MultiplicativeExpression_mod: binaryExpression,
+  AdditiveExpression_add: binaryExpression,
+  AdditiveExpression_sub: binaryExpression,
+  ShiftExpression_lsl: binaryExpression,
+  ShiftExpression_lsr: binaryExpression,
+  ShiftExpression_asr: binaryExpression,
+  RelationalExpression_lt: binaryExpression,
+  RelationalExpression_gt: binaryExpression,
+  RelationalExpression_le: binaryExpression,
+  RelationalExpression_ge: binaryExpression,
+  RelationalExpression_instanceOfExp: binaryExpression,
   RelationalExpression_inExp(left, _guard, op, right) {
-    return binary('BinaryExpression').call(this, left, op, right);
+    return binaryExpression.call(this, left, op, right);
   },
-  EqualityExpression_equal: binary('BinaryExpression'),
-  EqualityExpression_notEqual: binary('BinaryExpression'),
-  EqualityExpression_eq: binary('BinaryExpression'),
-  EqualityExpression_notEq: binary('BinaryExpression'),
-  BitwiseANDExpression_band: binary('BinaryExpression'),
-  BitwiseXORExpression_bxor: binary('BinaryExpression'),
-  BitwiseORExpression_bor: binary('BinaryExpression'),
+  EqualityExpression_equal: binaryExpression,
+  EqualityExpression_notEqual: binaryExpression,
+  EqualityExpression_eq: binaryExpression,
+  EqualityExpression_notEq: binaryExpression,
+  BitwiseANDExpression_band: binaryExpression,
+  BitwiseXORExpression_bxor: binaryExpression,
+  BitwiseORExpression_bor: binaryExpression,
   LogicalANDExpression_land: binary('LogicalExpression'),
   LogicalORExpression_lor: binary('LogicalExpression'),
   ConditionalExpression_conditional(test, _question, consequent, _colon, alternate) {
@@ -401,7 +406,7 @@ semantics.addOperation<Node | null>('toESTree', {
       consequent: consequent.toESTree(),
       alternate: optional(alternate),
     };
-    return endingWith(props.alternate ?? props.consequent, this, 'IfStatement', props);
+    return node(this, 'IfStatement', props, (props.alternate ?? props.consequent).end);
   },
   IterationStatement_doWhile(_do, body, _while, _open, test, close, sc) {
     const props = {body: body.toESTree(), test: test.toESTree()};
@@ -446,8 +451,10 @@ semantics.addOperation<Node | null>('toESTree', {
     return withBody(this, 'WithStatement', {object: object.toESTree()}, body);
   },
   SwitchStatement(_switch, _open, discriminant, _close, block) {
-    const cases = all(block.children[0].children.slice(1, -1).flatMap(caseNodes));
-    return node(this, 'SwitchStatement', {discriminant: discriminant.toESTree(), cases});
+    return node(this, 'SwitchStatement', {
+      discriminant: discriminant.toESTree(),
+      cases: block.toList(),
+    });
   },
   CaseClause(_case, test, colon, body) {
     return switchCase(this, test.toESTree(), colon, body);
@@ -462,25 +469,13 @@ semantics.addOperation<Node | null>('toESTree', {
     return statement(this, 'ThrowStatement', argument, sc, {argument: argument.toESTree()});
   },
   TryStatement_tryCatchFinally(_try, block, handler, finalizer) {
-    return node(this, 'TryStatement', {
-      block: block.toESTree(),
-      handler: handler.toESTree(),
-      finalizer: finalizer.toESTree(),
-    });
+    return tryStatement(this, block, handler, finalizer);
   },
   TryStatement_tryFinally(_try, block, finalizer) {
-    return node(this, 'TryStatement', {
-      block: block.toESTree(),
-      handler: null,
-      finalizer: finalizer.toESTree(),
-    });
+    return tryStatement(this, block, null, finalizer);
   },
   TryStatement_tryCatch(_try, block, handler) {
-    return node(this, 'TryStatement', {
-      block: block.toESTree(),
-      handler: handler.toESTree(),
-      finalizer: null,
-    });
+    return tryStatement(this, block, handler, null);
   },
   Catch(_catch, _open, param, _close, body) {
     return node(this, 'CatchClause', {param: param.toESTree(), body: body.toESTree()});
@@ -507,9 +502,6 @@ semantics.addOperation<Node | null>('toESTree', {
     return functionNode(this, 'FunctionExpression', null, params.children[0], block);
   },
 });
-
-/** For the cases in a `CaseBlock`: either a `DefaultClause`, or repeated `CaseClause`s. */
-const caseNodes = (n: any): any[] => (n.isIteration() ? n.children : [n]);
 
 /** The `toAST` option for `assertConformance` and `buildCorpus`. */
 export const toESTree = (match: ohm.MatchResult): unknown => semantics(match).toESTree();
