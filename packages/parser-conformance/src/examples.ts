@@ -1,7 +1,6 @@
 import {
   applyKey,
   grammarAlphabet,
-  isSyntactic,
   kindOf,
   makeApply,
   makeMatchPredicate,
@@ -100,9 +99,9 @@ function otherPlaces({app, context, path}: Place, placesByKey: Map<string, Place
  * context: what goes before and after the current place, to make a complete
  * input. In each place, it produces:
  *
- * - **Typical inputs**: every alternative of a rule, everywhere that it's used, and
- *   zero, one, and two repetitions. (This is "context-dependent branch coverage",
- *   from Lämmel, "Grammar testing", 2001.)
+ * - **Typical inputs**: try alternatives in different syntactic contexts, and
+ *   zero, one, and two repetitions. Inspired by context-dependent branch
+ *   coverage (Lämmel, "Grammar testing", 2001).
  * - **Violated constraints**: zero repetitions for `e+`, and what `~e` excludes.
  *   This is grammar-based mutation testing (e.g. Offutt, Ammann & Liu, "Mutation
  *   testing implements grammar-based testing", 2006).
@@ -110,14 +109,12 @@ function otherPlaces({app, context, path}: Place, placesByKey: Map<string, Place
  *   Grammars often encode line-sensitive rules (like automatic semicolon
  *   insertion) and token boundaries there.
  * - **Words** from the grammar (e.g. keywords) in place of other tokens.
- * - **Stress inputs**, for mistakes that people (and coding agents) make when they
- *   optimise a parser: long repetitions, with lengths around the powers of two;
- *   each kind of element at every offset in a token; deep nesting; characters that
- *   aren't ASCII; and near misses, like `trux` for `true`, or `g` for a hex digit.
+ * - **Stress inputs** target common parser optimizations, such as scanning
+ *   several characters at a time or assuming ASCII input.
  *
- * Whether an input is valid doesn't matter, since the grammar is the judge of
- * that. But it uses the shortest context where a rule is really used, if there is one, so
- * that whatever's wrong with an input is in the place that's being varied.
+ * Examples can be valid or invalid. Ohm determines the expected result.
+ * When possible, start with a short input in which Ohm actually applies
+ * the rule. This helps isolate the effect of each variation.
  */
 export function grammarExamples(
   grammar: GrammarLike,
@@ -127,7 +124,9 @@ export function grammarExamples(
   if (!startRule) {
     throw new Error('Grammar has no default start rule; please specify `startRule`');
   }
-  const {inputs, nested} = walk(grammar, startRule);
+  const result = analyze(grammar, startRule);
+  if (result.examples) return result.examples;
+  const {inputs, nested} = result;
   const accepts = makeMatchPredicate(grammar, startRule);
   // Leave out inputs that are too deep for Ohm itself (a stack overflow), with a wide
   // margin: building an AST can take more of the stack than matching, and how much is
@@ -140,7 +139,8 @@ export function grammarExamples(
     }
   }
   // Shortest first, since these aren't shrunk when one fails.
-  return [...inputs].sort((a, b) => a.length - b.length);
+  result.examples = [...inputs].sort((a, b) => a.length - b.length);
+  return result.examples;
 }
 
 /** An alternative of a choice, and what goes before and after it to make a complete input. */
@@ -152,17 +152,73 @@ export interface AlternativeInContext {
   syn: boolean;
 }
 
-/** Finds every alternative of every choice in the grammar, in each place it's used. */
+/** Alternatives and the short contexts found during example generation. */
 export function alternativesInContext(
   grammar: GrammarLike,
   startRule: string
 ): AlternativeInContext[] {
-  return walk(grammar, startRule).alternatives;
+  return analyze(grammar, startRule).alternatives;
 }
 
-/** The walk over the grammar that's described above. */
+type Analysis = ReturnType<typeof walk> & {examples?: string[]};
+const cache = new WeakMap<GrammarLike, Map<string, Analysis>>();
+
+function analyze(grammar: GrammarLike, startRule: string): Analysis {
+  let byRule = cache.get(grammar);
+  if (!byRule) cache.set(grammar, (byRule = new Map()));
+  let result = byRule.get(startRule);
+  if (!result) byRule.set(startRule, (result = walk(grammar, startRule)));
+  return result;
+}
+
+/** Choose one context per rule application. Visiting a rule discovers more places. */
+function visitContexts(
+  start: PExpr,
+  isUsed: (place: Place) => boolean,
+  visit: (place: Place, addPlace: (p: Place) => void) => void
+) {
+  const seen = new Set<string>();
+  const queue: Place[] = [];
+  const placesByKey = new Map<string, Place[]>();
+  const addPlace = (place: Place) => {
+    const {key} = place.context;
+    if (!placesByKey.has(key)) placesByKey.set(key, []);
+    placesByKey.get(key)!.push(place);
+    if (!seen.has(key)) queue.push(place);
+  };
+  const context = {key: applyKey(start), syn: start.isSyntactic(), pre: '', post: ''};
+  addPlace({app: start, context, path: []});
+
+  // Try known contexts first, shortest first. If none exercise the rule,
+  // move an enclosing rule to another context. As a last resort, visit the
+  // rule anyway: its children may still yield useful examples.
+  const retry: Place[] = [];
+  const fallback: Place[] = [];
+  for (;;) {
+    const places = [queue, retry, fallback].find(ps => ps.length > 0);
+    if (!places) return;
+    let place = takeShortest(places);
+    if (seen.has(place.context.key)) continue;
+    if (places === queue && !isUsed(place)) {
+      retry.push(place);
+      continue;
+    }
+    if (places === retry) {
+      const other = otherPlaces(place, placesByKey).find(isUsed);
+      if (!other) {
+        fallback.push(place);
+        continue;
+      }
+      place = other;
+    }
+    seen.add(place.context.key);
+    visit(place, addPlace);
+  }
+}
+
 function walk(grammar: GrammarLike, startRule: string) {
   const start = makeApply(grammar, startRule);
+  const syn = start.isSyntactic();
   const gap = plainSpace(grammar);
   const shortest = new ShortestStrings(grammar, gap);
   const get = (e: PExpr, syn: boolean) => shortest.get(e, syn) ?? '';
@@ -174,8 +230,7 @@ function walk(grammar: GrammarLike, startRule: string) {
   const inputs = new Set<string>();
   const alternatives: AlternativeInContext[] = [];
   // Leading spaces are skipped anyway (for a syntactic start rule).
-  const strip = (s: string) =>
-    gap && isSyntactic(startRule) && s.startsWith(gap) ? s.slice(gap.length) : s;
+  const strip = (s: string) => (gap && syn && s.startsWith(gap) ? s.slice(gap.length) : s);
   const emit = (s: string) => inputs.add(strip(s));
 
   /** Emits an input, and variants of the whitespace in (and right after) `s`. */
@@ -192,15 +247,6 @@ function walk(grammar: GrammarLike, startRule: string) {
 
   // Each kind of nesting: a function that returns an input with a given depth.
   const nested: ((depth: number) => string)[] = [];
-  const seen = new Set<string>();
-  const queue: Place[] = [];
-  const placesByKey = new Map<string, Place[]>();
-  const addPlace = (place: Place) => {
-    const {key} = place.context;
-    if (!placesByKey.has(key)) placesByKey.set(key, []);
-    placesByKey.get(key)!.push(place);
-    if (!seen.has(key)) queue.push(place);
-  };
 
   /**
    * Is the rule really used there? The grammar may reject the input, or parse it in
@@ -227,123 +273,101 @@ function walk(grammar: GrammarLike, startRule: string) {
     );
   };
 
-  const visit = (expr: PExpr, pre: string, post: string, syn: boolean, path: Context[]) => {
-    const before = pre + shortest.gapBefore(expr, syn);
-    switch (kindOf(expr)) {
-      case 'Alt':
-        for (const t of withoutMinorRanges(expr.terms)) {
-          alternatives.push({expr: t, pre, post, syn});
-          emitTypical(pre, get(t, syn), post);
-          visit(t, pre, post, syn, path);
-        }
-        break;
-      case 'Seq': {
-        const parts: string[] = expr.factors.map((f: PExpr) => get(f, syn));
-        const join = (i: number, j?: number) => parts.slice(i, j).join('');
-        expr.factors.forEach((f: PExpr, i: number) => {
-          const left = pre + join(0, i);
-          if (kindOf(f) === 'Not') {
-            // What's excluded, instead of what comes next, and before it.
-            for (const v of variants(shortest, f.expr)) {
-              for (const j of [i + 1, i + 2]) emit(left + v + join(j) + post);
-            }
-          } else {
-            // A line break, even where the grammar doesn't skip spaces.
-            if (syn && i > 0) emit(`${left}\n${join(i)}${post}`);
-            visit(f, left, join(i + 1) + post, syn, path);
-          }
-        });
-        break;
-      }
-      case 'Star':
-      case 'Plus':
-      case 'Opt': {
-        const elem = get(expr.expr, syn);
-        for (const n of [0, 1, 2]) emitTypical(pre, elem.repeat(n), post);
-        if (kindOf(expr) !== 'Opt') {
-          for (const n of STRESS_LENGTHS) emit(pre + elem.repeat(n) + post);
-          for (const v of syn ? [] : variants(shortest, expr.expr)) {
-            for (let n = 0; n <= MAX_OFFSET; n++) emit(pre + elem.repeat(n) + v + post);
-          }
-        }
-        visit(expr.expr, pre, post, syn, path);
-        break;
-      }
-      case 'Lex':
-        visit(expr.expr, pre, post, false, path);
-        break;
-      case 'any':
-        for (const c of WIDE_CHARS) emit(before + c + post);
-        break;
-      case 'Range':
-        // The characters on either side of it, for clever ways to check a range.
-        if (expr.from > '\0' && expr.to < '\x7f') {
-          emit(before + String.fromCharCode(expr.from.charCodeAt(0) - 1) + post);
-          emit(before + String.fromCharCode(expr.to.charCodeAt(0) + 1) + post);
-        }
-        break;
-      case 'Terminal':
-        for (const w of similarWords(expr.obj)) emit(before + w + post);
-        break;
-      case 'Apply': {
-        if (syn && isToken(shortest, expr)) {
-          for (const w of words) emit(pre + gap + w + post);
-        }
-        const key = applyKey(expr);
-        if (syn) {
-          // We only visit a rule once, but its alternatives may interact with this context.
-          const body = shortest.bodyOf(expr);
-          const bodySyn = isSyntactic(expr.ruleName);
-          const terms = kindOf(body) === 'Alt' ? withoutMinorRanges(body.terms) : [];
-          for (const t of terms) emit(before + get(t, bodySyn) + post);
-        }
-        const outer = path.find(c => c.key === key);
-        const context = {key, syn: isSyntactic(expr.ruleName), pre: before, post};
-        addPlace({app: expr, context, path});
-        if (!outer) break;
-        // Recursion: repeat what's around the inner application, inside the outer one.
-        const left = before.slice(outer.pre.length);
-        const right = post.slice(0, post.length - outer.post.length);
-        if (left + right === '') break;
-        const nest = (n: number) =>
-          strip(outer.pre + left.repeat(n) + get(expr, false) + right.repeat(n) + outer.post);
-        nested.push(nest);
-        break;
-      }
-      // Nothing to do for `end`, `\p{...}`, and lookaheads.
-    }
-  };
-
   emitTypical('', get(start, false), '');
-  const syn = isSyntactic(startRule);
-  addPlace({app: start, context: {key: applyKey(start), syn, pre: '', post: ''}, path: []});
-  // Visit each rule in the shortest context where it's really used. If it isn't used in
-  // any of the contexts we've come across, look for another one. If that fails too, any
-  // context will do.
-  const unused: Place[] = [];
-  const hopeless: Place[] = [];
-  for (;;) {
-    const places = [queue, unused, hopeless].find(ps => ps.length > 0);
-    if (!places) break;
-    let place = takeShortest(places);
-    if (seen.has(place.context.key)) continue;
-    if (places === queue && !isUsed(place)) {
-      unused.push(place);
-      continue;
-    }
-    if (places === unused) {
-      const other = otherPlaces(place, placesByKey).find(isUsed);
-      if (!other) {
-        hopeless.push(place);
-        continue;
+  visitContexts(start, isUsed, ({app, context, path: outerPath}, addPlace) => {
+    const path = [...outerPath, context];
+    const visit = (expr: PExpr, pre: string, post: string, syn: boolean) => {
+      const before = pre + shortest.gapBefore(expr, syn);
+      switch (kindOf(expr)) {
+        case 'Alt':
+          for (const t of withoutMinorRanges(expr.terms)) {
+            alternatives.push({expr: t, pre, post, syn});
+            emitTypical(pre, get(t, syn), post);
+            visit(t, pre, post, syn);
+          }
+          break;
+        case 'Seq': {
+          const parts: string[] = expr.factors.map((f: PExpr) => get(f, syn));
+          const join = (i: number, j?: number) => parts.slice(i, j).join('');
+          expr.factors.forEach((f: PExpr, i: number) => {
+            const left = pre + join(0, i);
+            if (kindOf(f) === 'Not') {
+              // What's excluded, instead of what comes next, and before it.
+              for (const v of variants(shortest, f.expr)) {
+                for (const j of [i + 1, i + 2]) emit(left + v + join(j) + post);
+              }
+            } else {
+              // A line break, even where the grammar doesn't skip spaces.
+              if (syn && i > 0) emit(`${left}\n${join(i)}${post}`);
+              visit(f, left, join(i + 1) + post, syn);
+            }
+          });
+          break;
+        }
+        case 'Star':
+        case 'Plus':
+        case 'Opt': {
+          const elem = get(expr.expr, syn);
+          for (const n of [0, 1, 2]) emitTypical(pre, elem.repeat(n), post);
+          if (kindOf(expr) !== 'Opt') {
+            for (const n of STRESS_LENGTHS) emit(pre + elem.repeat(n) + post);
+            for (const v of syn ? [] : variants(shortest, expr.expr)) {
+              for (let n = 0; n <= MAX_OFFSET; n++) emit(pre + elem.repeat(n) + v + post);
+            }
+          }
+          visit(expr.expr, pre, post, syn);
+          break;
+        }
+        case 'Lex':
+          visit(expr.expr, pre, post, false);
+          break;
+        case 'any':
+          for (const c of WIDE_CHARS) emit(before + c + post);
+          break;
+        case 'Range':
+          // Try the characters just outside the range to catch off-by-one errors.
+          if (expr.from > '\0' && expr.to < '\x7f') {
+            emit(before + String.fromCharCode(expr.from.charCodeAt(0) - 1) + post);
+            emit(before + String.fromCharCode(expr.to.charCodeAt(0) + 1) + post);
+          }
+          break;
+        case 'Terminal':
+          for (const w of similarWords(expr.obj)) emit(before + w + post);
+          break;
+        case 'Apply': {
+          if (syn && isToken(shortest, expr)) {
+            for (const w of words) emit(pre + gap + w + post);
+          }
+          const key = applyKey(expr);
+          if (syn) {
+            // We only visit a rule once, but its alternatives may interact with this context.
+            const body = shortest.bodyOf(expr);
+            const bodySyn = expr.isSyntactic();
+            const terms = kindOf(body) === 'Alt' ? withoutMinorRanges(body.terms) : [];
+            for (const t of terms) emit(before + get(t, bodySyn) + post);
+          }
+          const outer = path.find(c => c.key === key);
+          const context = {key, syn: expr.isSyntactic(), pre: before, post};
+          addPlace({app: expr, context, path});
+          if (!outer) break;
+          // Recursion: repeat what's around the inner application, inside the outer one.
+          const left = before.slice(outer.pre.length);
+          const right = post.slice(0, post.length - outer.post.length);
+          if (left + right === '') break;
+          const nest = (n: number) =>
+            strip(
+              outer.pre + left.repeat(n) + get(expr, false) + right.repeat(n) + outer.post
+            );
+          nested.push(nest);
+          break;
+        }
+        // Nothing to do for `end`, `\p{...}`, and lookaheads.
       }
-      place = other;
-    }
-    const {app, context, path} = place;
-    seen.add(context.key);
-    visit(shortest.bodyOf(app), context.pre, context.post, context.syn, [...path, context]);
-  }
-  if (isSyntactic(startRule)) {
+    };
+
+    visit(shortest.bodyOf(app), context.pre, context.post, context.syn);
+  });
+  if (syn) {
     const input = get(start, false);
     for (const space of [' ', '\n'].filter(isSpace)) {
       for (const n of STRESS_LENGTHS) {
@@ -377,7 +401,7 @@ export function applicationsFinder(
     _nonterminal(this: any, ...children: any[]) {
       const {startIdx: start, endIdx: end} = this.source;
       const app = {rule: this.ctorName, start, end};
-      return isSyntactic(app.rule) ? [app, ...all(children)] : [app];
+      return this.isSyntactic() ? [app, ...all(children)] : [app];
     },
     _iter: (...children: any[]) => all(children),
     _terminal: () => [],
@@ -415,7 +439,7 @@ function isToken(shortest: ShortestStrings, expr: PExpr, seen: string[] = []): b
     case 'Apply': {
       const key = applyKey(expr);
       // If it's recursive, it depends on the other alternatives.
-      if (!isSyntactic(expr.ruleName) || seen.includes(key)) return true;
+      if (!expr.isSyntactic() || seen.includes(key)) return true;
       return isToken(shortest, shortest.bodyOf(expr), [...seen, key]);
     }
     default:

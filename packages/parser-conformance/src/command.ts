@@ -65,14 +65,20 @@ export function commandParser(
         `${command} wrote ${lines.length} lines of output for ${inputs.length} inputs`
       );
     }
-    if (code === 'ETIMEDOUT') return {lines, error: `no result after ${timeout} ms`};
+    if (code === 'ETIMEDOUT') {
+      if (lines.length === inputs.length)
+        throw new Error(`${command} did not exit after ${timeout} ms`);
+      return {lines, error: `no result after ${timeout} ms`};
+    }
     if (r.signal || r.status !== 0) {
       const how = r.signal ? `was killed by ${r.signal}` : `exited with status ${r.status}`;
-      // The interesting part can be at the start (e.g. Go, Rust) or the end (e.g. Python).
+      // Some runtimes print the error before the stack trace, others after it.
       const err = r.stderr.trim().split('\n');
       if (err.length > 6) err.splice(3, err.length - 6, '...');
       const stderr = err.join('\n');
-      return {lines, error: `${command} ${how}${stderr && `: ${stderr}`}`};
+      const error = `${command} ${how}${stderr && `: ${stderr}`}`;
+      if (lines.length === inputs.length) throw new Error(error);
+      return {lines, error};
     }
     if (lines.length < inputs.length) {
       throw new Error(

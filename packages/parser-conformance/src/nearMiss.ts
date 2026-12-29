@@ -2,8 +2,6 @@ import fc from 'fast-check';
 
 import {preferShrinkingTo} from './combinators.ts';
 import {STRESS_LENGTHS} from './examples.ts';
-import {grammarArbitraryWith} from './generator.ts';
-import type {GrammarArbitraryOptions} from './generator.ts';
 import {grammarAlphabet} from './pexprs.ts';
 import type {GrammarLike} from './pexprs.ts';
 
@@ -30,13 +28,6 @@ export function applyMutation(s: string, m: Mutation): string {
   }
 }
 
-export interface NearMissOptions extends GrammarArbitraryOptions {
-  /** Max number of mutations applied to each valid input. Default: 2. */
-  maxMutations?: number;
-  /** Extra strings to insert, in addition to the grammar's own terminals. */
-  extraAlphabet?: string[];
-}
-
 /**
  * Generates "near misses": valid inputs with a few small, grammar-aware
  * mutations applied (deleting or repeating characters, or inserting/replacing
@@ -46,9 +37,10 @@ export interface NearMissOptions extends GrammarArbitraryOptions {
  */
 export function nearMissArbitrary(
   grammar: GrammarLike,
-  opts: NearMissOptions = {}
+  valid: fc.Arbitrary<string>,
+  extraAlphabet: string[] = []
 ): fc.Arbitrary<string> {
-  const alphabet = [...grammarAlphabet(grammar), ...(opts.extraAlphabet ?? [])];
+  const alphabet = [...grammarAlphabet(grammar), ...extraAlphabet];
   const str = alphabet.length > 0 ? fc.constantFrom(...alphabet) : fc.string({maxLength: 1});
   const at = fc.nat({max: 10_000});
   const mutation: fc.Arbitrary<Mutation> = fc.oneof(
@@ -65,13 +57,10 @@ export function nearMissArbitrary(
   );
   return fc
     .tuple(
-      grammarArbitraryWith(grammar, opts),
+      valid,
       // At least one mutation, but shrinking tries removing them all: the bug
       // may not have anything to do with the mutation.
-      preferShrinkingTo(
-        fc.array(mutation, {minLength: 1, maxLength: opts.maxMutations ?? 2}),
-        [] as Mutation[]
-      )
+      preferShrinkingTo(fc.array(mutation, {minLength: 1, maxLength: 2}), [] as Mutation[])
     )
     .map(([s, ms]) => ms.reduce(applyMutation, s));
 }

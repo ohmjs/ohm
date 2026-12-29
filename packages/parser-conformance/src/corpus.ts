@@ -30,7 +30,7 @@ export interface CorpusEntry {
 export interface CorpusOptions extends ReferenceOptions {
   /** The number of random inputs, in addition to the deterministic examples. Default: 1000. */
   numRuns?: number;
-  /** Seed for the random inputs. The same seed gives the same corpus. Default: 0. */
+  /** Seed for random inputs. Default: 0. */
   seed?: number;
   /** Your own inputs to include, e.g. real programs, or inputs that failed before. */
   inputs?: string[];

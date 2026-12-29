@@ -51,6 +51,24 @@ test('random inputs have no unpaired surrogates', () => {
   );
 });
 
+test('examples and random generation share one walk per grammar and start rule', () => {
+  const source = 'G { Start = name | "!"  name = "a" | "b" }';
+  const g = ohm.grammar(source);
+  let walks = 0;
+  const createSemantics = g.createSemantics.bind(g);
+  g.createSemantics = () => {
+    walks++;
+    return createSemantics();
+  };
+  const opts = {numRuns: 10, seed: 1};
+  const corpus = buildCorpus(g, opts);
+  assertConformance(g, s => g.match(s).succeeded() || null, {...opts, startRule: 'Start'});
+  assert.equal(walks, 1);
+  assert.deepEqual(buildCorpus(ohm.grammar(source), opts), corpus);
+  buildCorpus(g, {...opts, startRule: 'name'});
+  assert.equal(walks, 2);
+});
+
 test('assertConformance: random inputs are parsed in batches too', () => {
   let batches = 0;
   let single = 0;

@@ -63,22 +63,6 @@ test('case-insensitive terminals and parameterized rules', () => {
   assert.ok(samples.some(s => !s.includes('<')));
 });
 
-test('overrides', () => {
-  const samples = fc.sample(
-    grammarArbitraryWith(arith as any, {
-      overrides: {
-        ident: fc.constantFrom('x', 'y'),
-        number: fc.constantFrom('1', '2.5'),
-        spaces: fc.constant(''),
-      },
-    }),
-    {numRuns: 100, seed: 1}
-  );
-  for (const s of samples) {
-    assert.match(s, /^(?:[xy()+\-*/=]|1|2\.5|let |in )+$/);
-  }
-});
-
 test('grammars that override `spaces`', () => {
   const samples = (spaces: string) => {
     const g = ohm.grammar(`
@@ -177,13 +161,16 @@ test('shrinking: hoists nested subtrees', () => {
 
 test('nearMissArbitrary produces mostly-invalid inputs', () => {
   const ok = accepts(arith);
-  const samples = fc.sample(nearMissArbitrary(arith as any), {numRuns: 300, seed: 1});
+  const samples = fc.sample(nearMissArbitrary(arith, grammarArbitraryWith(arith)), {
+    numRuns: 300,
+    seed: 1,
+  });
   const invalid = samples.filter(s => !ok(s)).length;
   assert.ok(invalid / samples.length > 0.5, `${invalid} / ${samples.length}`);
   assert.ok(invalid < samples.length);
 });
 
-test('every alternative has a fair chance of coming up', () => {
+test('sampling alternatives directly reaches more ES5 rules', () => {
   const rules = (opts: object) => {
     const inputs = fc.sample(grammarArbitraryWith(es5, opts), {numRuns: 300, seed: 1});
     const parse = applicationsFinder(es5 as any, 'Program')!;

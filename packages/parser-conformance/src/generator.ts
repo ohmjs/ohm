@@ -7,7 +7,6 @@ import {
   applyKey,
   caseInsensitiveString,
   isBuiltInSpace,
-  isSyntactic,
   kindOf,
   makeApply,
   makeMatchPredicate,
@@ -17,7 +16,7 @@ import type {GrammarLike, PExpr} from './pexprs.ts';
 import {HoistingArbitrary, concat, render} from './tree.ts';
 import type {Frag} from './tree.ts';
 
-export interface GrammarArbitraryOptions {
+interface GrammarArbitraryOptions {
   /** The rule to generate. Defaults to the grammar's default start rule. */
   startRule?: string;
 
@@ -27,20 +26,6 @@ export interface GrammarArbitraryOptions {
    * Default: 8.
    */
   extraDepth?: number;
-
-  /** Max number of iterations for `*` and `+`. Default: 4. */
-  maxIterations?: number;
-
-  /**
-   * Custom arbitraries for specific rules, keyed by rule name. The arbitrary
-   * must produce strings that the rule accepts. Useful for rules that are
-   * hard to generate from (e.g., because of negative lookahead), or to steer
-   * generation toward interesting inputs (e.g., a small pool of identifiers).
-   *
-   * Overriding `spaces` controls what's inserted between tokens in
-   * syntactic rules.
-   */
-  overrides?: Record<string, fc.Arbitrary<string>>;
 
   /**
    * If true (the default), every generated string is checked against the
@@ -72,7 +57,7 @@ export interface GrammarArbitraryOptions {
 }
 
 const DEFAULT_EXTRA_DEPTH = 8;
-const DEFAULT_MAX_ITERATIONS = 4;
+const MAX_ITERATIONS = 4;
 const VALIDITY_ATTEMPTS = 200;
 
 interface Ctx {
@@ -86,11 +71,9 @@ const concatAll = (frags: Frag[]) => concat(frags);
 const text = (s: string): Frag => (s === '' ? [] : [s]);
 const constant = (s: string) => fc.constant(text(s));
 
-export class GrammarGenerator {
+class GrammarGenerator {
   readonly grammar: GrammarLike;
   readonly analysis: HeightAnalysis;
-  private overrides: Record<string, fc.Arbitrary<string>>;
-  private maxIterations: number;
   private depthIdentifier = fc.createDepthIdentifier();
   private memo = new Map<string, fc.Arbitrary<Frag>>();
   private apps = new Map<string, PExpr>();
@@ -102,9 +85,7 @@ export class GrammarGenerator {
 
   constructor(grammar: GrammarLike, opts: GrammarArbitraryOptions = {}) {
     this.grammar = grammar;
-    this.overrides = opts.overrides ?? {};
-    this.analysis = new HeightAnalysis(grammar, Object.keys(this.overrides));
-    this.maxIterations = opts.maxIterations ?? DEFAULT_MAX_ITERATIONS;
+    this.analysis = new HeightAnalysis(grammar);
     this.boundary = !!opts.boundary;
   }
 
@@ -113,20 +94,15 @@ export class GrammarGenerator {
    * not necessarily valid (see `validOnly` in `grammarArbitraryWith`).
    */
   ruleArbitrary(ruleName: string, extraDepth = DEFAULT_EXTRA_DEPTH): fc.Arbitrary<Frag> {
-    const app = this.makeApply(ruleName);
+    const app = makeApply(this.grammar, ruleName);
     const h = this.analysis.height(app, true);
     if (!Number.isFinite(h)) {
       throw new Error(`Rule '${ruleName}' has no finite derivation`);
     }
-    return this.startArb(
-      ruleName,
-      this.arb(app, {r: h + extraDepth, syn: isSyntactic(ruleName)}, true)
-    );
-  }
-
-  private startArb(ruleName: string, body: fc.Arbitrary<Frag>): fc.Arbitrary<Frag> {
+    const syn = app.isSyntactic();
+    const body = this.arb(app, {r: h + extraDepth, syn}, true);
     // Ohm skips trailing spaces after a syntactic start rule.
-    if (!isSyntactic(ruleName)) return body;
+    if (!syn) return body;
     return fc.tuple(body, this.spaces()).map(([b, s]) => concat([b, text(s)]));
   }
 
@@ -143,10 +119,6 @@ export class GrammarGenerator {
       arbs.push(arb.map(f => [pre, ...f, post]));
     }
     return arbs.length === 0 ? this.ruleArbitrary(startRule, extraDepth) : fc.oneof(...arbs);
-  }
-
-  private makeApply(ruleName: string): PExpr {
-    return makeApply(this.grammar, ruleName);
   }
 
   // `unit` means that `expr` is an entire alternative or rule body; see HeightAnalysis.
@@ -186,10 +158,8 @@ export class GrammarGenerator {
         // but when the callee is itself syntactic, its body will insert spaces
         // before its first token anyway. Skipping them here avoids long runs
         // of leading whitespace through chains of syntactic rules.
-        const calleeInsertsSpaces =
-          isSyntactic(expr.ruleName) && !this.overrides[expr.ruleName];
         const arb = this.apply(expr, unit ? ctx.r : ctx.r - 1);
-        return calleeInsertsSpaces ? arb : this.withSpaces(arb, ctx);
+        return expr.isSyntactic() ? arb : this.withSpaces(arb, ctx);
       }
       case 'Param':
         throw new Error('Unexpected Param in instantiated rule body');
@@ -212,12 +182,9 @@ export class GrammarGenerator {
     let ans = this.memo.get(memoKey);
     if (!ans) {
       this.apps.set(key, app);
-      const override = this.overrides[app.ruleName];
-      const syn = isSyntactic(app.ruleName);
-      let body: fc.Arbitrary<Frag> = override
-        ? override.map(text)
-        : lazy(() => this.arb(this.analysis.bodyOf(app), {r, syn}, true));
-      if (this.boundary && !syn && !override) {
+      const syn = app.isSyntactic();
+      let body = lazy(() => this.arb(this.analysis.bodyOf(app), {r, syn}, true));
+      if (this.boundary && !syn) {
         body = this.withBoundaryCases(app, body);
       }
       ans = new HoistingArbitrary(key, body, this.canReplace);
@@ -256,7 +223,7 @@ export class GrammarGenerator {
     return fc
       .array(elem, {
         minLength: kind === 'Plus' ? 1 : 0,
-        maxLength: kind === 'Opt' ? 1 : this.maxIterations,
+        maxLength: kind === 'Opt' ? 1 : MAX_ITERATIONS,
         depthIdentifier: this.depthIdentifier,
       })
       .map(concatAll);
@@ -270,15 +237,14 @@ export class GrammarGenerator {
   /** What to insert before each token in a syntactic context. */
   spaces(): fc.Arbitrary<string> {
     if (this._spaces) return this._spaces;
-    if (this.overrides.spaces) return (this._spaces = this.overrides.spaces);
 
     let fancy: fc.Arbitrary<string>;
-    if (isBuiltInSpace(this.grammar) && !this.overrides.space) {
+    if (isBuiltInSpace(this.grammar)) {
       fancy = fc.constantFrom('  ', '\n', '\t', '\r\n', ' \n\t ');
     } else {
       // The grammar has its own notion of space (e.g., comments): generate
       // from `spaces` itself, with a small budget.
-      const app = this.makeApply('spaces');
+      const app = makeApply(this.grammar, 'spaces');
       fancy = lazy(() =>
         this.arb(app, {r: this.analysis.height(app, true) + 3, syn: false}, true).map(render)
       );
@@ -355,7 +321,7 @@ export class GrammarGenerator {
         case 'Apply': {
           if (!inNot) break;
           const k = applyKey(e);
-          if (seenApps.has(k) || this.overrides[e.ruleName]) break;
+          if (seenApps.has(k)) break;
           seenApps.add(k);
           collect(this.analysis.bodyOf(e), true);
           break;
@@ -429,8 +395,8 @@ function swapCase(c: string): string {
 /**
  * Returns a fast-check arbitrary that generates strings in the language
  * described by `grammar` (starting from `opts.startRule`, or the grammar's
- * default start rule). Every alternative in the grammar has a fair chance of
- * coming up, and generation is biased toward boundary cases.
+ * default start rule). Samples alternatives directly to reach rarely used
+ * rules and favors inputs near token boundaries.
  */
 export function grammarArbitrary(
   grammar: GrammarLike,

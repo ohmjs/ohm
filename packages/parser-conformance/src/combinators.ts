@@ -43,9 +43,7 @@ export function preferShrinkingTo<T>(arb: fc.Arbitrary<T>, target: T): fc.Arbitr
 
 /**
  * Like `arb.filter(pred)`, but gives up after `maxAttempts` during generation
- * rather than looping forever. What happens then depends on `onGiveUp`:
- * - 'keep': return the last (non-matching) value anyway
- * - 'throw': throw an error with the given message
+ * and calls `onGiveUp` to report the failure.
  *
  * Shrinking only ever produces values that satisfy `pred`.
  */
@@ -53,13 +51,13 @@ class BoundedFilterArbitrary<T> extends fc.Arbitrary<T> {
   private inner: fc.Arbitrary<T>;
   private pred: Pred<T>;
   private maxAttempts: number;
-  private onGiveUp: 'keep' | (() => never);
+  private onGiveUp: () => never;
 
   constructor(
     inner: fc.Arbitrary<T>,
     pred: Pred<T>,
     maxAttempts: number,
-    onGiveUp: 'keep' | (() => never)
+    onGiveUp: () => never
   ) {
     super();
     this.inner = inner;
@@ -69,12 +67,10 @@ class BoundedFilterArbitrary<T> extends fc.Arbitrary<T> {
   }
 
   generate(mrng: fc.Random, biasFactor: number | undefined): fc.Value<T> {
-    let v: fc.Value<T> | undefined;
     for (let i = 0; i < this.maxAttempts; i++) {
-      v = this.inner.generate(mrng, biasFactor);
+      const v = this.inner.generate(mrng, biasFactor);
       if (this.pred(v.value)) return v;
     }
-    if (this.onGiveUp === 'keep') return v!;
     return this.onGiveUp();
   }
 
@@ -91,7 +87,7 @@ export function boundedFilter<T>(
   arb: fc.Arbitrary<T>,
   pred: Pred<T>,
   maxAttempts: number,
-  onGiveUp: 'keep' | (() => never) = 'keep'
+  onGiveUp: () => never
 ): fc.Arbitrary<T> {
   return new BoundedFilterArbitrary(arb, pred, maxAttempts, onGiveUp);
 }

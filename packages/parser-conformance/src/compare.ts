@@ -98,7 +98,11 @@ function diffValues(expected: unknown, actual: unknown): Diff[] {
       for (let i = 0; i < n; i++) visit(exp[i], act[i], `${path}[${i}]`);
     } else if (isObject(exp) && isObject(act)) {
       for (const k of new Set([...Object.keys(exp), ...Object.keys(act)])) {
-        visit(exp[k], act[k], path ? `${path}.${k}` : k);
+        visit(
+          Object.hasOwn(exp, k) ? exp[k] : undefined,
+          Object.hasOwn(act, k) ? act[k] : undefined,
+          path ? `${path}.${k}` : k
+        );
       }
     } else {
       report(path, showValue(exp), showValue(act));

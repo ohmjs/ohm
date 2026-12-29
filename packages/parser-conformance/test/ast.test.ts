@@ -59,6 +59,18 @@ test('toAST: only JSON values are allowed', () => {
   );
 });
 
+test('AST comparison preserves JSON keys and ignores inherited values', () => {
+  const reference = {toAST: () => ({['__proto__']: 42})};
+  assert.match(check('1', () => ({}), reference)!, /__proto__: expected 42, got nothing/);
+  assert.equal(check('1', reference.toAST, reference), undefined);
+  assert.match(
+    check('1', () => Object.create({type: 'Number'}), {
+      toAST: () => ({type: 'Number'}),
+    })!,
+    /type: expected "Number", got nothing/
+  );
+});
+
 test('false is neither a rejection nor an acceptance', () => {
   assert.match(check('[', () => false, {})!, /returned false.*Return null to reject/);
 });

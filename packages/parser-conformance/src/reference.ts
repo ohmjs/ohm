@@ -35,7 +35,7 @@ export interface Reference {
   run: (input: string) => unknown;
 }
 
-/** The reference implementation: the grammar, and what's derived from a match. */
+/** Computes expected results using the grammar and optional AST operation. */
 export function makeReference(grammar: GrammarLike, opts: ReferenceOptions): Reference {
   const {toAST, offsetUnit = 'utf16'} = opts;
   const startRule = opts.startRule ?? grammar.defaultStartRule;
@@ -45,7 +45,7 @@ export function makeReference(grammar: GrammarLike, opts: ReferenceOptions): Ref
 
   if (toAST) {
     const run = (input: string) => {
-      const m = grammar.match!(input, startRule);
+      const m = grammar.match(input, startRule);
       if (!m.succeeded()) return null;
       const ast = toJSONValue(toAST(m), input, offsetConverter(input, offsetUnit));
       if (ast === null || ast === undefined) {
@@ -97,21 +97,22 @@ function toJSONValue(
     if (typeof v === 'number' && Number.isFinite(v) && !Object.is(v, -0)) return v;
     if (Array.isArray(v)) return v.map((x, i) => convert(x, `${path}[${i}]`));
     if (isObject(v)) {
-      const ans: Record<string, unknown> = {};
+      const entries: [string, unknown][] = [];
       for (const [k, x] of Object.entries(v)) {
         if (x === undefined) continue;
         const xPath = path ? `${path}.${k}` : k;
         const isPosition = (k === 'start' || k === 'end') && Number.isInteger(x);
-        ans[k] = isPosition ? offset(x as number) : convert(x, xPath);
-        if (ans[k] === undefined) {
+        const value = isPosition ? offset(x as number) : convert(x, xPath);
+        if (value === undefined) {
           throw new Error(
             `With \`offsetUnit\`, an integer called \`start\` or \`end\` is converted, but on ` +
               `${show(input)}, ${xPath} is ${x}, which isn't a position in the input. ` +
               'If it means something else, use another name.'
           );
         }
+        entries.push([k, value]);
       }
-      return ans;
+      return Object.fromEntries(entries);
     }
     const what = Object.is(v, -0) ? '-0' : typeof v === 'bigint' ? `${v}n` : String(v);
     throw new Error(

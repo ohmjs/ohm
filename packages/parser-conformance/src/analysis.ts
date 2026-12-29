@@ -8,7 +8,7 @@ import type {GrammarLike, PExpr} from './pexprs.ts';
  * an application that makes up an entire alternative or an entire rule body
  * (e.g. `AddExp = MulExp` or `PriExp = ... | number`). These are free, so
  * chains of precedence levels (and inline `-- case` alternatives, which are
- * desugared into unit applications) don't eat up the budget. That makes
+ * desugared into unit applications) don't count toward the depth limit. That makes
  * height a measure of the *structural* nesting of the generated input.
  *
  * This is what lets the generator guarantee termination: with a remaining
@@ -16,16 +16,13 @@ import type {GrammarLike, PExpr} from './pexprs.ts';
  */
 export class HeightAnalysis {
   readonly grammar: GrammarLike;
-  readonly opaqueRules: Set<string>;
   private heights = new Map<string, number>();
   private pending: PExpr[] = [];
   private apps: PExpr[] = [];
   private unitClosures = new Map<string, Set<string>>();
-  private bodies = new Map<string, PExpr>();
 
-  constructor(grammar: GrammarLike, opaqueRules: Iterable<string> = []) {
+  constructor(grammar: GrammarLike) {
     this.grammar = grammar;
-    this.opaqueRules = new Set(opaqueRules);
   }
 
   /**
@@ -71,13 +68,7 @@ export class HeightAnalysis {
   }
 
   bodyOf(app: PExpr): PExpr {
-    const key = applyKey(app);
-    let body = this.bodies.get(key);
-    if (body === undefined) {
-      body = instantiateBody(this.grammar, app);
-      this.bodies.set(key, body);
-    }
-    return body;
+    return instantiateBody(this.grammar, app);
   }
 
   /**
@@ -105,12 +96,12 @@ export class HeightAnalysis {
           const k = applyKey(expr);
           if (result.has(k)) break;
           result.add(k);
-          if (!this.opaqueRules.has(expr.ruleName)) visit(this.bodyOf(expr));
+          visit(this.bodyOf(expr));
           break;
         }
       }
     };
-    if (!this.opaqueRules.has(app.ruleName)) visit(this.bodyOf(app));
+    visit(this.bodyOf(app));
     return ans;
   }
 
@@ -131,7 +122,6 @@ export class HeightAnalysis {
         return h;
       }
       case 'Apply':
-        if (this.opaqueRules.has(expr.ruleName)) return unit ? 0 : 1;
         return this.appHeight(expr, unit);
       case 'Param':
         throw new Error('Unexpected Param in instantiated rule body');

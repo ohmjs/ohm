@@ -2,7 +2,7 @@
   "name": "@ohm-js/parser-conformance",
   "version": "0.1.0",
   "private": true,
-  "description": "Check parsers against an Ohm grammar, as an executable specification",
+  "description": "Test a parser against an Ohm grammar",
   "keywords": ["ohm", "ohm-js", "fast-check", "property-based testing", "fuzzing"],
   "license": "MIT",
   "author": "Patrick Dubroy <pdubroy@gmail.com>",

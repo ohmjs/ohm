@@ -1,10 +1,4 @@
-import {
-  applyKey,
-  caseInsensitiveString,
-  instantiateBody,
-  isSyntactic,
-  kindOf,
-} from './pexprs.ts';
+import {applyKey, caseInsensitiveString, instantiateBody, kindOf} from './pexprs.ts';
 import type {GrammarLike, PExpr} from './pexprs.ts';
 
 /**
@@ -14,7 +8,6 @@ import type {GrammarLike, PExpr} from './pexprs.ts';
 export class ShortestStrings {
   private grammar: GrammarLike;
   private gap: string;
-  private bodies = new Map<string, PExpr>();
   private strings = new Map<string, string>();
   private apps = new Map<string, PExpr>();
   private changed = false;
@@ -25,15 +18,12 @@ export class ShortestStrings {
   }
 
   bodyOf(app: PExpr): PExpr {
-    const key = applyKey(app);
-    let body = this.bodies.get(key);
-    if (!body) this.bodies.set(key, (body = instantiateBody(this.grammar, app)));
-    return body;
+    return instantiateBody(this.grammar, app);
   }
 
   /** What goes before `app` or a token: spaces, unless the rule being applied adds its own. */
   gapBefore(expr: PExpr, syn: boolean): string {
-    const addsOwn = kindOf(expr) === 'Apply' && isSyntactic(expr.ruleName);
+    const addsOwn = kindOf(expr) === 'Apply' && expr.isSyntactic();
     return syn && !addsOwn ? this.gap : '';
   }
 
@@ -43,7 +33,7 @@ export class ShortestStrings {
     while (this.changed) {
       this.changed = false;
       for (const [key, app] of [...this.apps]) {
-        const s = this.find(this.bodyOf(app), isSyntactic(app.ruleName));
+        const s = this.find(this.bodyOf(app), app.isSyntactic());
         const old = this.strings.get(key);
         if (s !== undefined && (old === undefined || s.length < old.length)) {
           this.strings.set(key, s);

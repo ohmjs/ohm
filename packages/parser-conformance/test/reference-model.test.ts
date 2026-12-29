@@ -31,7 +31,7 @@ test('assertConformance runs all of the examples, then random inputs', () => {
   const seen: string[] = [];
   const parse = (s: string) => (seen.push(s), fastParse(s));
   assertConformance(arith as any, parse, {numRuns: 10, examples: [['1 + 1']]});
-  const examples = conformanceExamples(arith as any);
+  const examples = conformanceExamples(arith);
   assert.ok(examples.length > 10);
   assert.deepEqual(seen.slice(0, examples.length + 1), ['1 + 1', ...examples]);
   assert.equal(seen.length, examples.length + 11);

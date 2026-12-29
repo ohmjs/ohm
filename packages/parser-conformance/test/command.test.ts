@@ -33,6 +33,14 @@ test('commandParser', () => {
   );
 });
 
+test('commandParser: a command must exit successfully after its last result', () => {
+  const parse = commandParser(process.execPath, [
+    '-e',
+    'console.log(true); process.exitCode = 1',
+  ]);
+  assert.throws(() => parse('1'), /exited with status 1/);
+});
+
 test('commandParser: crashes, hangs, and protocol errors', () => {
   const inputs = ['1', '[2]', '[null]', '[4]'];
   const corpus = buildCorpus(g, {toAST, numRuns: 0, inputs});
