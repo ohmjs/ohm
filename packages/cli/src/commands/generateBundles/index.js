@@ -69,8 +69,8 @@ function generateRecipe(grammarPath, grammars, writer, isEsm) {
   const isSingleGrammar = Object.keys(grammars).length === 1;
 
   let output = isEsm
-    ? "import {makeRecipe} from 'ohm-js';"
-    : "'use strict';const {makeRecipe}=require('ohm-js');";
+    ? "import {makeRecipe} from 'ohm-js';export default (()=>{"
+    : "'use strict';module.exports=(()=>{const {makeRecipe}=require('ohm-js');";
 
   // If it's a single-grammar source file, the default export is the grammar.
   // Otherwise, the export is a (possibly empty) object containing the grammars.
@@ -85,7 +85,7 @@ function generateRecipe(grammarPath, grammars, writer, isEsm) {
     output += isSingleGrammar ? 'const result=' : `result.${name}=`;
     output += `makeRecipe(${grammar.toRecipe(superGrammarExpr)});`;
   }
-  output += isEsm ? 'export default result;' : 'module.exports=result;';
+  output += 'return result;})();';
   writer.write(outputFilename, output);
 }
 
