@@ -77,7 +77,7 @@ export function makeReference(grammar: GrammarLike, opts: ReferenceOptions): Ref
       return (
         spans(input)
           ?.filter(s => observe.has(s[0]))
-          .map(([label, start, end]) => [label, offset(start), offset(end)]) ?? null
+          .map(([label, start, end]) => [label, offset(start)!, offset(end)!]) ?? null
       );
     };
     return {comparison: 'spans', observe, offsetUnit, run};
@@ -97,9 +97,15 @@ function checkLabel(grammar: GrammarLike, label: string) {
   }
 }
 
-/** Returns a function that converts a UTF-16 offset in `input` to the given unit. */
-function offsetConverter(input: string, unit: OffsetUnit): (offset: number) => number {
-  if (unit === 'utf16' || /^[\0-\x7f]*$/.test(input)) return offset => offset;
+/**
+ * Returns a function that converts a UTF-16 offset in `input` to the given unit. If
+ * there's anything to convert, it returns undefined for something that isn't an offset.
+ */
+function offsetConverter(
+  input: string,
+  unit: OffsetUnit
+): (offset: number) => number | undefined {
+  if (unit === 'utf16') return offset => offset;
   const offsets: number[] = [];
   let bytes = 0;
   for (const c of input) {
@@ -116,7 +122,11 @@ function offsetConverter(input: string, unit: OffsetUnit): (offset: number) => n
  * converted. Anything that JSON can't represent is an error, rather than
  * something that only a parser written in JavaScript could match.
  */
-function toJSONValue(ast: unknown, input: string, offset: (n: number) => number): unknown {
+function toJSONValue(
+  ast: unknown,
+  input: string,
+  offset: (n: number) => number | undefined
+): unknown {
   const convert = (v: unknown, path: string): unknown => {
     if (v === null || typeof v === 'string' || typeof v === 'boolean') return v;
     if (typeof v === 'number' && Number.isFinite(v) && !Object.is(v, -0)) return v;
@@ -125,8 +135,16 @@ function toJSONValue(ast: unknown, input: string, offset: (n: number) => number)
       const ans: Record<string, unknown> = {};
       for (const [k, x] of Object.entries(v)) {
         if (x === undefined) continue;
+        const xPath = path ? `${path}.${k}` : k;
         const isPosition = (k === 'start' || k === 'end') && Number.isInteger(x);
-        ans[k] = isPosition ? offset(x as number) : convert(x, path ? `${path}.${k}` : k);
+        ans[k] = isPosition ? offset(x as number) : convert(x, xPath);
+        if (ans[k] === undefined) {
+          throw new Error(
+            `With \`offsetUnit\`, an integer called \`start\` or \`end\` is converted, but on ` +
+              `${show(input)}, ${xPath} is ${x}, which isn't a position in the input. ` +
+              'If it means something else, use another name.'
+          );
+        }
       }
       return ans;
     }

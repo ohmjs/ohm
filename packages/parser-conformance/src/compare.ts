@@ -1,3 +1,4 @@
+import type {OffsetUnit} from './reference.ts';
 import type {Span} from './spans.ts';
 
 /** What a parser's results are compared on; see `ConformanceOptions`. */
@@ -12,15 +13,15 @@ export interface Failure {
 /**
  * Runs `parse` on `input`, and compares the result with `expected`: null if
  * the grammar rejects the input, or else its AST or spans, depending on
- * `comparison`. Returns null if they agree.
+ * `how.comparison`. Returns null if they agree.
  */
 export function checkInput(
   input: string,
   expected: unknown,
   parse: (input: string) => unknown,
-  comparison: Comparison,
-  observe: ReadonlySet<string> = new Set()
+  how: {comparison: Comparison; observe: Iterable<string>; offsetUnit: OffsetUnit}
 ): Failure | null {
+  const {comparison, offsetUnit} = how;
   const accepts = expected !== null;
   let actual: unknown;
   try {
@@ -50,14 +51,22 @@ export function checkInput(
         };
   }
   if (!accepts || comparison === 'acceptance') return null;
-  const diffs =
-    comparison === 'ast'
-      ? diffValues(expected, actual)
-      : diffSpans(
-          expected as Span[],
-          toSpans(actual).filter(s => observe.has(s[0])),
-          input
-        );
+  let diffs: Diff[];
+  if (comparison === 'ast') {
+    diffs = diffValues(expected, actual);
+  } else {
+    if (!isSpans(actual)) {
+      return {
+        category: 'malformed spans',
+        message:
+          'With `observe`, the parser must return an array of spans ([label, start, end]), ' +
+          `but returned ${String(JSON.stringify(actual)).slice(0, 100)} on ${show(input)}`,
+      };
+    }
+    const observe = new Set(how.observe);
+    const observed = actual.filter(s => observe.has(s[0]));
+    diffs = diffSpans(expected as Span[], observed, textOf(input, offsetUnit));
+  }
   if (diffs.length === 0) return null;
   const shown = diffs.slice(0, MAX_DIFFS).map(d => `  ${d.text}`);
   if (diffs.length > MAX_DIFFS) shown.push(`  (and ${diffs.length - MAX_DIFFS} more)`);
@@ -130,26 +139,32 @@ function showValue(v: unknown): string {
 
 // ----- Spans -----
 
-function toSpans(result: unknown): Span[] {
-  const spans = Array.isArray(result) ? result : null;
-  const ok = (s: unknown) =>
+function isSpans(result: unknown): result is Span[] {
+  const isSpan = (s: unknown) =>
     Array.isArray(s) &&
     typeof s[0] === 'string' &&
     Number.isInteger(s[1]) &&
     Number.isInteger(s[2]);
-  if (!spans || !spans.every(ok)) {
-    throw new Error(
-      'With `observe`, the parser must return an array of spans ([label, start, end]), ' +
-        `but returned ${String(JSON.stringify(result)).slice(0, 100)}`
-    );
-  }
-  return spans;
+  return Array.isArray(result) && result.every(isSpan);
+}
+
+/** Returns a function that gets the part of `input` between two offsets. */
+function textOf(input: string, unit: OffsetUnit): (start: number, end: number) => string {
+  if (unit === 'utf16') return (start, end) => input.slice(start, end);
+  const bytes = Buffer.from(input);
+  return (start, end) => bytes.toString('utf-8', start, end);
 }
 
 const keyOf = (s: Span) => `${s[0]} ${s[1]} ${s[2]}`;
 
 /** Compares spans as multisets. */
-function diffSpans(expected: Span[], actual: Span[], input: string): Diff[] {
+function diffSpans(
+  expected: Span[],
+  actual: Span[],
+  text: (start: number, end: number) => string
+): Diff[] {
+  const format = ([label, start, end]: Span) =>
+    `${label}  ${start}-${end}  ${abbreviate(text(start, end))}`;
   const counts = new Map<string, number>();
   for (const s of actual) counts.set(keyOf(s), (counts.get(keyOf(s)) ?? 0) + 1);
   const missing: Span[] = [];
@@ -167,17 +182,13 @@ function diffSpans(expected: Span[], actual: Span[], input: string): Diff[] {
   return [
     ...missing.sort(byPos).map(s => ({
       category: `missing ${s[0]}`,
-      text: `missing  ${formatSpan(s, input)}`,
+      text: `missing  ${format(s)}`,
     })),
     ...extra.sort(byPos).map(s => ({
       category: `extra ${s[0]}`,
-      text: `extra    ${formatSpan(s, input)}`,
+      text: `extra    ${format(s)}`,
     })),
   ];
-}
-
-function formatSpan([label, start, end]: Span, input: string): string {
-  return `${label}  ${start}-${end}  ${abbreviate(input.slice(start, end))}`;
 }
 
 // ----- Formatting -----

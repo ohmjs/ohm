@@ -51,16 +51,19 @@ export function grammarAlphabet(grammar: GrammarLike): string[] {
 }
 
 export function applyMutation(s: string, m: Mutation): string {
-  const at = m.at % (s.length + 1);
+  // Code points, so that it doesn't create unpaired surrogates.
+  const chars = [...s];
+  const at = m.at % (chars.length + 1);
+  const slice = (from: number, to?: number) => chars.slice(from, to).join('');
   switch (m.op) {
     case 'delete':
-      return s.slice(0, at) + s.slice(at + m.len);
+      return slice(0, at) + slice(at + m.len);
     case 'insert':
-      return s.slice(0, at) + m.str + s.slice(at);
+      return slice(0, at) + m.str + slice(at);
     case 'replace':
-      return s.slice(0, at) + m.str + s.slice(at + 1);
+      return slice(0, at) + m.str + slice(at + 1);
     case 'repeat':
-      return s.slice(0, at) + s.slice(at, at + m.len).repeat(m.times) + s.slice(at + m.len);
+      return slice(0, at) + slice(at, at + m.len).repeat(m.times) + slice(at + m.len);
   }
 }
 

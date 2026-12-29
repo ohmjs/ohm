@@ -454,7 +454,9 @@ export class GrammarGenerator {
     const words = this.forbiddenLiterals(app);
     if (words.length === 0) return body;
     const prefixes = [
-      ...new Set(words.flatMap(w => [...w].map((_, k) => w.slice(0, k)).slice(1))),
+      ...new Set(
+        words.flatMap(w => [...w].map((_, k, cs) => cs.slice(0, k).join('')).slice(1))
+      ),
     ];
     const cases: fc.Arbitrary<string>[] = [
       fc.tuple(fc.constantFrom(...words), body).map(([w, f]) => w + render(f)),
@@ -624,7 +626,7 @@ export function grammarArbitraryWith(
     () => {
       throw new Error(
         `Couldn't generate a valid input for '${startRule}' in ${VALIDITY_ATTEMPTS} attempts. ` +
-          'Consider providing `overrides` for rules that are hard to generate from.'
+          'Its lookaheads may exclude nearly everything that the rest of the grammar allows.'
       );
     }
   );

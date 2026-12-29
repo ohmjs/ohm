@@ -74,6 +74,9 @@ string. For each one, it must write its AST as JSON, on a single line; or null t
 reject the input. If it crashes, or takes longer than the `timeout` option (default
 10 seconds, for up to 1000 inputs), that's a failure of the input responsible.
 
+Flush the output after each line, if you can. Otherwise, the results that were in a
+buffer are lost in a crash, and those inputs have to be tried again one by one.
+
 ## Corpora
 
 Ohm is a lot slower than the parsers you'd check against it, so you can do its part

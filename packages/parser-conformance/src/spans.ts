@@ -45,67 +45,94 @@ interface Consumed {
  * starting from `pos`, to find the ones that it consumed. Lookaheads produce
  * nodes too, but they don't consume any input, so they're not part of the parse.
  *
- * Ohm doesn't record which alternative of a choice matched, so this returns
- * null if `expr` can't have produced `nodes`: the rule names, terminals, or
- * positions are wrong.
+ * Ohm doesn't record which alternative of a choice matched, so this returns every
+ * possibility: where the rule names and terminals are right, and there's nothing but
+ * space (according to `isSpace`) between one node and the next. There's rarely more
+ * than one, and then what comes later in the rule usually rules out the others.
  */
-function consumed(expr: PExpr, nodes: any[], pos: number): Consumed | null {
-  switch (kindOf(expr)) {
-    case 'Lookahead':
-      return consumed(expr.expr, nodes, pos) && {nodes: [], end: pos, repeats: false};
-    case 'Lex':
-      return consumed(expr.expr, nodes, pos);
-    case 'Alt':
-      for (const term of expr.terms) {
-        const ans = consumed(term, nodes, pos);
-        if (ans) return ans;
+function consumed(
+  expr: PExpr,
+  nodes: any[],
+  pos: number,
+  isSpace: (start: number, end: number) => boolean
+): Consumed[] {
+  const visit = (expr: PExpr, nodes: any[], pos: number): Consumed[] => {
+    switch (kindOf(expr)) {
+      case 'Lookahead':
+        return visit(expr.expr, nodes, pos).length > 0 ? [nothing(pos)] : [];
+      case 'Lex':
+        return visit(expr.expr, nodes, pos);
+      case 'Alt':
+        return distinct(expr.terms.flatMap((t: PExpr) => visit(t, nodes, pos)));
+      case 'Seq': {
+        let ans = [nothing(pos)];
+        let i = 0;
+        for (const f of expr.factors) {
+          const own = nodes.slice(i, (i += f.getArity()));
+          ans = distinct(ans.flatMap(c => visit(f, own, c.end).map(d => append(c, d))));
+        }
+        return ans;
       }
-      return null;
-    case 'Seq': {
-      const ans: Consumed = {nodes: [], end: pos, repeats: false};
-      let i = 0;
-      for (const f of expr.factors) {
-        const c = consumed(f, nodes.slice(i, (i += f.getArity())), ans.end);
-        if (!c) return null;
-        ans.nodes.push(...c.nodes);
-        ans.end = c.end;
-        ans.repeats ||= c.repeats;
+      case 'Star':
+      case 'Plus':
+      case 'Opt': {
+        // There's an iteration node for each column of the repeated expression.
+        if (!nodes.every(n => n.isIteration())) return [];
+        const columns: any[][] = nodes.map(n => n.children);
+        let ans = [{...nothing(pos), repeats: nodes.length > 0}];
+        for (let i = 0; i < (columns[0]?.length ?? 0); i++) {
+          const own = columns.map(col => col[i]);
+          ans = distinct(
+            ans.flatMap(c => visit(expr.expr, own, c.end).map(d => append(c, d)))
+          );
+        }
+        return ans;
       }
-      return ans;
-    }
-    case 'Star':
-    case 'Plus':
-    case 'Opt': {
-      // There's an iteration node for each column of the repeated expression.
-      if (!nodes.every(n => n.isIteration())) return null;
-      const ans: Consumed = {nodes: [], end: pos, repeats: nodes.length > 0};
-      const columns: any[][] = nodes.map(n => n.children);
-      for (let i = 0; i < (columns[0]?.length ?? 0); i++) {
-        const c = consumed(
-          expr.expr,
-          columns.map(col => col[i]),
-          ans.end
-        );
-        if (!c) return null;
-        ans.nodes.push(...c.nodes);
-        ans.end = c.end;
+      case 'Not':
+        return [nothing(pos)];
+      default: {
+        // A rule application or a terminal.
+        const [node] = nodes;
+        const app = kindOf(expr) === 'Apply' ? expr : undefined;
+        const {startIdx, endIdx} = node.source;
+        const ok = app
+          ? node.isNonterminal() && node.ctorName === app.ruleName
+          : node.isTerminal() &&
+            (kindOf(expr) !== 'Terminal' || node.sourceString === expr.obj);
+        if (!ok || startIdx < pos || !isSpace(pos, startIdx)) return [];
+        return [{nodes: [[app, node]], end: endIdx, repeats: false}];
       }
-      return ans;
     }
-    case 'Not':
-      return {nodes: [], end: pos, repeats: false};
-    default: {
-      // A rule application or a terminal.
-      const [node] = nodes;
-      const app = kindOf(expr) === 'Apply' ? expr : undefined;
-      const {startIdx, endIdx} = node.source;
-      const ok = app
-        ? node.isNonterminal() && node.ctorName === app.ruleName
-        : node.isTerminal() && (kindOf(expr) !== 'Terminal' || node.sourceString === expr.obj);
-      if (!ok || startIdx < pos) return null;
-      return {nodes: [[app, node]], end: endIdx, repeats: false};
-    }
-  }
+  };
+  return visit(expr, nodes, pos);
+}
+
+const nothing = (pos: number): Consumed => ({nodes: [], end: pos, repeats: false});
+
+const append = (a: Consumed, b: Consumed): Consumed => ({
+  nodes: [...a.nodes, ...b.nodes],
+  end: b.end,
+  repeats: a.repeats || b.repeats,
+});
+
+/** Leaves out possibilities that are the same as an earlier one, as far as we can tell. */
+function distinct(cs: Consumed[]): Consumed[] {
+  if (cs.length <= 1) return cs;
+  const seen = new Set<string>();
+  return cs.filter(c => {
+    const key = `${c.end} ${c.nodes.length}`;
+    return !seen.has(key) && seen.add(key);
+  });
+}
+
+/** Returns a (cached) function that checks whether a string is only space, or empty. */
+function spaceMatcher(g: any): (text: string) => boolean {
+  const cache = new Map<string, boolean>();
+  return text => {
+    let ans = cache.get(text);
+    if (ans === undefined) cache.set(text, (ans = g.match(text, 'spaces').succeeded()));
+    return ans!;
+  };
 }
 
 /**
@@ -117,6 +144,7 @@ export function treeParser(
   startRule: string
 ): (input: string) => ParseNode | null {
   const g = requireV17(grammar, 'treeParser');
+  const isSpace = spaceMatcher(g);
   const bodies = new Map<string, PExpr>();
   const bodyOf = (app: PExpr): PExpr => {
     const key = applyKey(app);
@@ -130,7 +158,10 @@ export function treeParser(
     if (!rule || !isSyntactic(rule)) {
       return {rule, start, end, children: [], passThrough: false};
     }
-    const c = consumed(bodyOf(app), node.children, start);
+    const input: string = node.source.sourceString;
+    const isGap = (from: number, to: number) => from === to || isSpace(input.slice(from, to));
+    // A node can end with space, after what its body consumed.
+    const c = consumed(bodyOf(app), node.children, start, isGap).find(c => isGap(c.end, end));
     if (!c) throw new Error(`Internal error: unexpected parse tree for ${app}`);
     return {
       rule,
@@ -177,15 +208,7 @@ export function referenceSpans(
   }
   const g = requireV17(grammar, 'referenceSpans');
   const parse = treeParser(grammar, startRule);
-  const spaceCache = new Map<string, boolean>();
-  const isSpace = (text: string) => {
-    let ans = spaceCache.get(text);
-    if (ans === undefined) {
-      ans = g.match(text, 'spaces').succeeded();
-      spaceCache.set(text, ans!);
-    }
-    return ans!;
-  };
+  const isSpace = spaceMatcher(g);
 
   return (input: string) => {
     const root = parse(input);

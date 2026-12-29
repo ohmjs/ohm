@@ -344,14 +344,18 @@ function withoutMinorRanges(terms: PExpr[]): PExpr[] {
 }
 
 /** Does `expr` always match a single token? */
-function isToken(shortest: ShortestStrings, expr: PExpr): boolean {
+function isToken(shortest: ShortestStrings, expr: PExpr, seen: string[] = []): boolean {
   switch (kindOf(expr)) {
     case 'Alt':
-      return expr.terms.every((t: PExpr) => isToken(shortest, t));
+      return expr.terms.every((t: PExpr) => isToken(shortest, t, seen));
     case 'Seq':
-      return expr.factors.length === 1 && isToken(shortest, expr.factors[0]);
-    case 'Apply':
-      return !isSyntactic(expr.ruleName) || isToken(shortest, shortest.bodyOf(expr));
+      return expr.factors.length === 1 && isToken(shortest, expr.factors[0], seen);
+    case 'Apply': {
+      const key = applyKey(expr);
+      // If it's recursive, it depends on the other alternatives.
+      if (!isSyntactic(expr.ruleName) || seen.includes(key)) return true;
+      return isToken(shortest, shortest.bodyOf(expr), [...seen, key]);
+    }
     default:
       return kindOf(expr) === 'Terminal';
   }
@@ -432,7 +436,13 @@ function shortComments(
 function similarWords(w: unknown): string[] {
   if (typeof w !== 'string' || !/^\p{L}{2,}$/u.test(w)) return [];
   const replaced = [...w].map(
-    (c, i) => w.slice(0, i) + (c === 'x' ? 'y' : 'x') + w.slice(i + 1)
+    (c, i, cs) => cs.slice(0, i).join('') + (c === 'x' ? 'y' : 'x') + cs.slice(i + 1).join('')
   );
-  return [...replaced, w.slice(0, -1), w[0].toUpperCase() + w.slice(1), w.toUpperCase()];
+  const [first, ...rest] = w;
+  return [
+    ...replaced,
+    [...w].slice(0, -1).join(''),
+    first.toUpperCase() + rest.join(''),
+    w.toUpperCase(),
+  ];
 }

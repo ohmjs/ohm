@@ -54,8 +54,7 @@ export function conformanceProperty(
   return fc.property(conformanceInputs(grammar, {startRule: opts.startRule}), input => {
     // Unpaired surrogates can't be represented in UTF-8.
     if (reference.offsetUnit === 'utf8' && /\p{Surrogate}/u.test(input)) return;
-    const {comparison, observe} = reference;
-    const failure = checkInput(input, reference.run(input), parse, comparison, observe);
+    const failure = checkInput(input, reference.run(input), parse, reference);
     if (failure) throw new Error(failure.message);
   });
 }
@@ -85,14 +84,20 @@ export function assertConformance(
     ...(params.examples ?? []),
     ...conformanceExamples(grammar, startRule).map(s => [s] as [string]),
   ];
-  const run = runAll(
-    parse,
-    examples.map(([s]) => s)
-  );
+  // If it can parse in batches, do the random inputs now too: `fc.sample` generates the
+  // same ones as `fc.assert`. That leaves only what's needed for shrinking.
+  const seed = params.seed ?? Math.floor(Math.random() * 2 ** 31);
+  const random = parse.batch
+    ? fc.sample(conformanceInputs(grammar, {startRule}), {
+        seed,
+        numRuns: params.numRuns ?? 100,
+      })
+    : [];
+  const run = runAll(parse, [...examples.map(([s]) => s), ...random]);
   const prop = conformanceProperty(grammar, run, {startRule, observe, toAST, offsetUnit});
   // Include our error messages in fast-check's report (which some test
   // runners only show the message of).
-  const base = {includeErrorInReport: true, ...params};
+  const base = {includeErrorInReport: true, ...params, seed};
   fc.assert(prop, {...base, examples, numRuns: examples.length});
   fc.assert(prop, {...base, examples: []});
 }

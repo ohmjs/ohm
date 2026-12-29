@@ -116,7 +116,6 @@ export function assertCorpus(
   parse: Parser,
   opts: {maxFailures?: number} = {}
 ): void {
-  const observe = new Set(corpus.observe);
   const byCategory = new Map<string, {input: string; failure: Failure}>();
   let numFailures = 0;
   const run = runAll(
@@ -124,7 +123,7 @@ export function assertCorpus(
     corpus.entries.map(e => e.input)
   );
   for (const {input, expected} of corpus.entries) {
-    const failure = checkInput(input, expected, run, corpus.comparison, observe);
+    const failure = checkInput(input, expected, run, corpus);
     if (!failure) continue;
     numFailures++;
     const best = byCategory.get(failure.category);
