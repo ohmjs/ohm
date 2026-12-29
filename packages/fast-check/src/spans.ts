@@ -17,7 +17,7 @@ function requireV17(grammar: GrammarLike, what: string): any {
 }
 
 /** A node in Ohm's parse tree: a rule application or a terminal, spanning [start, end). */
-export interface ParseNode {
+interface ParseNode {
   /** The rule that was applied (without its arguments), or undefined for a terminal. */
   rule: string | undefined;
   start: number;
@@ -107,7 +107,7 @@ function consumed(expr: PExpr, nodes: any[], pos: number): Consumed | null {
  * Returns a function that parses an input with the grammar, and returns the
  * root of its parse tree, or null if the input doesn't match.
  */
-export function treeParser(
+function treeParser(
   grammar: GrammarLike,
   startRule: string
 ): (input: string) => ParseNode | null {

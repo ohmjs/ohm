@@ -1,0 +1,340 @@
+import {makeMatchPredicate, plainSpace} from './generator.ts';
+import {grammarAlphabet} from './nearMiss.ts';
+import {applyKey, isSyntactic, kindOf, makeApply} from './pexprs.ts';
+import type {GrammarLike, PExpr} from './pexprs.ts';
+import {ShortestStrings, firstMatch} from './shortest.ts';
+
+/** Lengths on either side of the sizes that chunks, buffers, and stacks tend to have. */
+export const STRESS_LENGTHS = [7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129];
+
+/** How deep to nest (or how many times to repeat a left-recursive rule). */
+const STRESS_DEPTHS = [17, 33, 65, 129];
+
+/** For variants of a repeated element: how many other elements come before it. */
+const MAX_OFFSET = 17;
+
+/**
+ * Characters that are easily mishandled by code that's optimised for ASCII. The
+ * first few look like `"`, `\`, `'`, a line break, and a space when truncated to
+ * 7 or 8 bits. The others have 2, 3, and 4 bytes in UTF-8.
+ */
+export const WIDE_CHARS = [
+  '\u0122',
+  '\u015C',
+  '\u0127',
+  '\u010A',
+  '\u0120',
+  '\u00E9',
+  '\u20AC',
+  '\u{1F600}',
+];
+
+const isWord = (s: unknown) => typeof s === 'string' && /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(s);
+
+/** Where a rule was applied: what comes before and after it, in a short input. */
+interface Context {
+  key: string;
+  pre: string;
+  post: string;
+}
+
+/**
+ * Generates a deterministic set of inputs, by varying one place in the grammar at
+ * a time. It walks the grammar from the start rule, keeping track of a short
+ * context: what goes before and after the current place, to make a complete
+ * input. In each place, it produces:
+ *
+ * - **Typical inputs**: every alternative of a rule, everywhere that it's used, and
+ *   zero, one, and two repetitions. (This is "context-dependent branch coverage",
+ *   from Lämmel, "Grammar testing", 2001.)
+ * - **Violated constraints**: zero repetitions for `e+`, and what `~e` excludes.
+ *   This is grammar-based mutation testing (e.g. Offutt, Ammann & Liu, "Mutation
+ *   testing implements grammar-based testing", 2006).
+ * - **Whitespace variants**: nothing, a line break, or a comment between tokens.
+ *   Grammars often encode line-sensitive rules (like automatic semicolon
+ *   insertion) and token boundaries there.
+ * - **Words** from the grammar (e.g. keywords) in place of other tokens.
+ * - **Stress inputs**, for mistakes that people (and coding agents) make when they
+ *   optimise a parser: long repetitions, with lengths around the powers of two;
+ *   each kind of element at every offset in a token; deep nesting; characters that
+ *   aren't ASCII; and near misses, like `trux` for `true`, or `g` for a hex digit.
+ *
+ * Whether an input is valid doesn't matter, since the grammar is the judge of
+ * that. But contexts are valid where possible, so that whatever's wrong with an
+ * input is in the place that's being varied.
+ */
+export function grammarExamples(
+  grammar: GrammarLike,
+  opts: {startRule?: string} = {}
+): string[] {
+  const startRule = opts.startRule ?? grammar.defaultStartRule;
+  if (!startRule) {
+    throw new Error('Grammar has no default start rule; please specify `startRule`');
+  }
+  const start = makeApply(grammar, startRule);
+  const gap = plainSpace(grammar);
+  const shortest = new ShortestStrings(grammar, gap);
+  const get = (e: PExpr, syn: boolean) => shortest.get(e, syn) ?? '';
+  const accepts = makeMatchPredicate(grammar, startRule);
+  const isSpace = makeMatchPredicate(grammar, 'spaces');
+  const gaps = ['', '\n', ...shortComments(shortest, makeApply(grammar, 'spaces'), isSpace)];
+  const words = grammarAlphabet(grammar).filter(isWord);
+
+  const inputs = new Set<string>();
+  // Leading spaces are skipped anyway (for a syntactic start rule).
+  const strip = (s: string) =>
+    gap && isSyntactic(startRule) && s.startsWith(gap) ? s.slice(gap.length) : s;
+  const emit = (s: string) => inputs.add(strip(s));
+
+  /** Emits an input, and variants of the whitespace in (and right after) `s`. */
+  const emitTypical = (pre: string, s: string, post: string) => {
+    emit(pre + s + post);
+    if (!gap) return;
+    const end = pre.length + s.length;
+    const input = pre + s + post;
+    for (let i = input.indexOf(gap, pre.length); i >= 0 && i <= end; ) {
+      for (const g of gaps) emit(input.slice(0, i) + g + input.slice(i + gap.length));
+      i = input.indexOf(gap, i + gap.length);
+    }
+  };
+
+  // Inputs with the same kind of nesting, from the shallowest to the deepest.
+  const nested: string[][] = [];
+  const seen = new Set<string>();
+  // Rules for which the first context we found isn't valid.
+  const invalid: {app: PExpr; context: Context; path: Context[]}[] = [];
+
+  const visitRule = (app: PExpr, context: Context, path: Context[]) => {
+    seen.add(context.key);
+    const syn = isSyntactic(app.ruleName);
+    visit(shortest.bodyOf(app), context.pre, context.post, syn, [...path, context]);
+  };
+
+  const visitApply = (app: PExpr, pre: string, post: string, path: Context[]) => {
+    const context = {key: applyKey(app), pre, post};
+    if (seen.has(context.key)) return;
+    if (accepts(strip(pre + get(app, false) + post))) visitRule(app, context, path);
+    else invalid.push({app, context, path});
+  };
+
+  const visit = (expr: PExpr, pre: string, post: string, syn: boolean, path: Context[]) => {
+    const before = pre + shortest.gapBefore(expr, syn);
+    switch (kindOf(expr)) {
+      case 'Alt':
+        for (const t of withoutMinorRanges(expr.terms)) {
+          emitTypical(pre, get(t, syn), post);
+          visit(t, pre, post, syn, path);
+        }
+        break;
+      case 'Seq': {
+        const parts: string[] = expr.factors.map((f: PExpr) => get(f, syn));
+        const join = (i: number, j?: number) => parts.slice(i, j).join('');
+        expr.factors.forEach((f: PExpr, i: number) => {
+          const left = pre + join(0, i);
+          if (kindOf(f) === 'Not') {
+            // What's excluded, instead of what comes next, and before it.
+            for (const v of variants(shortest, f.expr)) {
+              for (const j of [i + 1, i + 2]) emit(left + v + join(j) + post);
+            }
+          } else {
+            // A line break, even where the grammar doesn't skip spaces.
+            if (syn && i > 0) emit(`${left}\n${join(i)}${post}`);
+            visit(f, left, join(i + 1) + post, syn, path);
+          }
+        });
+        break;
+      }
+      case 'Star':
+      case 'Plus':
+      case 'Opt': {
+        const elem = get(expr.expr, syn);
+        for (const n of [0, 1, 2]) emitTypical(pre, elem.repeat(n), post);
+        if (kindOf(expr) !== 'Opt') {
+          for (const n of STRESS_LENGTHS) emit(pre + elem.repeat(n) + post);
+          for (const v of syn ? [] : variants(shortest, expr.expr)) {
+            for (let n = 0; n <= MAX_OFFSET; n++) emit(pre + elem.repeat(n) + v + post);
+          }
+        }
+        visit(expr.expr, pre, post, syn, path);
+        break;
+      }
+      case 'Lex':
+        visit(expr.expr, pre, post, false, path);
+        break;
+      case 'any':
+        for (const c of WIDE_CHARS) emit(before + c + post);
+        break;
+      case 'Range':
+        // The characters on either side of it, for clever ways to check a range.
+        if (expr.from > '\0' && expr.to < '\x7f') {
+          emit(before + String.fromCharCode(expr.from.charCodeAt(0) - 1) + post);
+          emit(before + String.fromCharCode(expr.to.charCodeAt(0) + 1) + post);
+        }
+        break;
+      case 'Terminal':
+        for (const w of similarWords(expr.obj)) emit(before + w + post);
+        break;
+      case 'Apply': {
+        if (syn && isToken(shortest, expr)) {
+          for (const w of words) emit(pre + gap + w + post);
+        }
+        const key = applyKey(expr);
+        if (syn && seen.has(key)) {
+          // We've been here before, but its alternatives may interact with this context.
+          const body = shortest.bodyOf(expr);
+          const bodySyn = isSyntactic(expr.ruleName);
+          const terms = kindOf(body) === 'Alt' ? withoutMinorRanges(body.terms) : [];
+          for (const t of terms) emit(before + get(t, bodySyn) + post);
+        }
+        const outer = path.find(c => c.key === key);
+        if (!outer) {
+          visitApply(expr, before, post, path);
+          break;
+        }
+        // Recursion: repeat what's around the inner application, inside the outer one.
+        const left = before.slice(outer.pre.length);
+        const right = post.slice(0, post.length - outer.post.length);
+        if (left + right === '') break;
+        const nest = (n: number) =>
+          strip(outer.pre + left.repeat(n) + get(expr, false) + right.repeat(n) + outer.post);
+        nested.push(STRESS_DEPTHS.map(nest));
+        break;
+      }
+      // Nothing to do for `end`, `\p{...}`, and lookaheads.
+    }
+  };
+
+  emitTypical('', get(start, false), '');
+  visitApply(start, '', '', []);
+  // For rules that never appeared in a valid context, an invalid one will do.
+  for (const {app, context, path} of invalid) {
+    if (!seen.has(context.key)) visitRule(app, context, path);
+  }
+  if (isSyntactic(startRule)) {
+    const input = get(start, false);
+    for (const space of [' ', '\n'].filter(isSpace)) {
+      for (const n of STRESS_LENGTHS) {
+        emit(space.repeat(n) + strip(input));
+        emit(input + space.repeat(n));
+      }
+    }
+  }
+  // Leave out inputs that Ohm can't parse itself, due to a stack overflow.
+  for (const group of nested) {
+    while (group.length > 0 && overflows(accepts, group.at(-1)!)) group.pop();
+    for (const s of group) inputs.add(s);
+  }
+  // Shortest first, since these aren't shrunk when one fails.
+  return [...inputs].sort((a, b) => a.length - b.length);
+}
+
+function overflows(accepts: (s: string) => boolean, input: string): boolean {
+  try {
+    accepts(input);
+    return false;
+  } catch (e) {
+    if (e instanceof RangeError) return true;
+    throw e;
+  }
+}
+
+/** Leaves out most character ranges. There can be hundreds, e.g. for Unicode letters. */
+function withoutMinorRanges(terms: PExpr[]): PExpr[] {
+  const ranges = terms.filter(t => kindOf(t) === 'Range' && t.to > '\x7f');
+  const minor = new Set(ranges.slice(1, -1));
+  return terms.filter(t => !minor.has(t));
+}
+
+/** Does `expr` always match a single token? */
+function isToken(shortest: ShortestStrings, expr: PExpr): boolean {
+  switch (kindOf(expr)) {
+    case 'Alt':
+      return expr.terms.every((t: PExpr) => isToken(shortest, t));
+    case 'Seq':
+      return expr.factors.length === 1 && isToken(shortest, expr.factors[0]);
+    case 'Apply':
+      return !isSyntactic(expr.ruleName) || isToken(shortest, shortest.bodyOf(expr));
+    default:
+      return kindOf(expr) === 'Terminal';
+  }
+}
+
+const MAX_VARIANTS = 12;
+
+/**
+ * Different kinds of strings that (part of) a token can match: a shortest one for
+ * each alternative, following rule applications. E.g. for the characters in a
+ * string, each of the escape sequences.
+ */
+function variants(shortest: ShortestStrings, expr: PExpr, max = MAX_VARIANTS): string[] {
+  const ans = new Set<string>();
+  const seen = new Set<string>();
+  const visit = (e: PExpr, pre: string, post: string) => {
+    switch (kindOf(e)) {
+      case 'Alt':
+        for (const t of withoutMinorRanges(e.terms)) visit(t, pre, post);
+        break;
+      case 'Seq': {
+        const parts: string[] = e.factors.map((f: PExpr) => shortest.get(f, false) ?? '');
+        e.factors.forEach((f: PExpr, i: number) =>
+          visit(f, pre + parts.slice(0, i).join(''), parts.slice(i + 1).join('') + post)
+        );
+        break;
+      }
+      case 'Star':
+        ans.add(pre + post);
+        visit(e.expr, pre, post);
+        break;
+      case 'Apply': {
+        const key = applyKey(e);
+        if (!seen.has(key)) {
+          seen.add(key);
+          visit(shortest.bodyOf(e), pre, post);
+        }
+        break;
+      }
+      case 'any':
+        for (const c of ['a', '\n']) ans.add(pre + c + post);
+        break;
+      case 'UnicodeChar':
+        for (const from of [0, 0x100]) ans.add(pre + (firstMatch(e, from) ?? '') + post);
+        break;
+      case 'Not':
+      case 'Lookahead':
+        break;
+      default:
+        ans.add(pre + (shortest.get(e, false) ?? '') + post);
+    }
+  };
+  visit(expr, '', '');
+  ans.delete('');
+  return [...ans].slice(0, max);
+}
+
+/**
+ * For each kind of comment (or anything else in `spaces` that's visible), a short
+ * one, and one with a line break in it, if that's allowed.
+ */
+function shortComments(
+  shortest: ShortestStrings,
+  spaces: PExpr,
+  isSpace: (s: string) => boolean
+): string[] {
+  const ans = new Map<string, string>();
+  for (const s of variants(shortest, spaces, Infinity)) {
+    const visible = s.replace(/^[\0-\x20\s]+|[\0-\x20\s]+$/g, '');
+    if (visible === '' || !isSpace(s)) continue;
+    const kind = visible.slice(0, 2) + visible.includes('\n');
+    if (!ans.has(kind)) ans.set(kind, s);
+  }
+  return [...ans.values()];
+}
+
+/** Strings that are nearly the word `w`. (None, if it isn't a word.) */
+function similarWords(w: unknown): string[] {
+  if (typeof w !== 'string' || !/^\p{L}{2,}$/u.test(w)) return [];
+  const replaced = [...w].map(
+    (c, i) => w.slice(0, i) + (c === 'x' ? 'y' : 'x') + w.slice(i + 1)
+  );
+  return [...replaced, w.slice(0, -1), w[0].toUpperCase() + w.slice(1), w.toUpperCase()];
+}

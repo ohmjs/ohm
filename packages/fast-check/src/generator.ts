@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 
-import {HeightAnalysis, TargetHeights, violatedFactors} from './analysis.ts';
+import {HeightAnalysis, TargetHeights} from './analysis.ts';
 import type {Target} from './analysis.ts';
 import {boundedFilter, lazy, preferShrinkingTo} from './combinators.ts';
 import {enumerateTargets} from './coverage.ts';
@@ -240,7 +240,6 @@ export class GrammarGenerator {
   // `unit` means that `expr` is an entire alternative or rule body; see HeightAnalysis.
   private arb(expr: PExpr, ctx: Ctx, unit = false): fc.Arbitrary<Frag> {
     const kind = kindOf(expr);
-    if (ctx.t?.target.mutation && expr === ctx.t.target.alt) return this.mutatedArb(ctx);
     if (ctx.t) return this.targetedArb(expr, kind, ctx, unit);
     switch (kind) {
       case 'any':
@@ -326,14 +325,6 @@ export class GrammarGenerator {
       }
     }
     throw new Error(`Internal error: can't target via ${expr}`);
-  }
-
-  /** Generates the mutated form of a mutation target (see `Target`). */
-  private mutatedArb(ctx: Ctx): fc.Arbitrary<Frag> {
-    const {alt, index, mutation} = ctx.t!.target;
-    if (mutation === 'emptyPlus') return constant('');
-    if (index === -1) return this.arb(alt.expr, free(ctx));
-    return this.seq(violatedFactors(alt, index), free(ctx));
   }
 
   private token(arb: fc.Arbitrary<string>, ctx: Ctx): fc.Arbitrary<Frag> {

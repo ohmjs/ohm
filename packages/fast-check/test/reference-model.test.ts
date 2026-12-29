@@ -40,7 +40,7 @@ test('assertConformance runs all of the examples, then random inputs', () => {
   assert.throws(
     () =>
       assertConformance(arith as any, s => fastParse(s, {keywordPrefix: true}), {numRuns: 0}),
-    /Parser rejects an input that the grammar accepts/
+    /Parser (accepts|rejects) an input that the grammar (accepts|rejects)/
   );
 });
 
@@ -80,7 +80,7 @@ test('bug: wrong precedence for negation (needs spans)', () => {
   assert.match(counterexample(bugs, {seed: 2})!, /^-\w+[*/]\w+$/);
 });
 
-test('the examples catch the boundary bugs, but not structural ones', () => {
+test('the examples catch most of the bugs, but not wrong precedence', () => {
   const caught = (bugs: Bugs) =>
     conformanceExamples(arith as any).some(s => {
       const expected = referenceSpans(arith as any)(s);
@@ -90,7 +90,8 @@ test('the examples catch the boundary bugs, but not structural ones', () => {
   assert.ok(caught({noLeadingZeros: true}));
   assert.ok(caught({ignoreTrailingInput: true}));
   assert.ok(caught({keywordPrefix: true}));
-  assert.ok(!caught({rightAssocMinus: true}));
+  assert.ok(caught({rightAssocMinus: true})); // By repeating the recursion.
+  assert.ok(!caught({negBindsLoosely: true}));
 });
 
 test('error messages', () => {

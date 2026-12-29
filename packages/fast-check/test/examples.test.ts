@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import * as ohm from 'ohm-js-legacy';
+
+import {assertConformance, referenceSpans} from '../index.ts';
+import {grammarExamples} from '../src/examples.ts';
+import {arith} from './fixtures/arith.ts';
+import {fastJson, JSON_BUGS} from './fixtures/fastJson.ts';
+import type {JsonBug} from './fixtures/fastJson.ts';
+import {json, toAST} from './fixtures/json.ts';
+
+/** The alternatives with a name (`-- name`) in the grammar's own syntactic rules. */
+const alternatives = (g: any) => Object.keys(g.rules).filter(r => /^[A-Z].*_/.test(r));
+
+test('grammarExamples: deterministic, and covers every alternative', () => {
+  for (const g of [arith, json] as any[]) {
+    const examples = grammarExamples(g);
+    assert.deepEqual(grammarExamples(g), examples);
+    const spans = examples.flatMap(s => referenceSpans(g)(s) ?? []);
+    const covered = new Set(spans.map(([label]) => label));
+    assert.deepEqual(
+      alternatives(g).filter(r => !covered.has(r)),
+      []
+    );
+  }
+});
+
+test('grammarExamples: every alternative, everywhere a rule is used', () => {
+  const g = ohm.grammar(`
+    G {
+      Start = Stmt+
+      Stmt = Block | "x" sc -- simple
+      Block = "{" Stmt* "}"
+      sc = ";" | &"}"
+    }
+  `);
+  const examples = grammarExamples(g as any);
+  assert.ok(examples.includes('x ;') || examples.includes('x;'), JSON.stringify(examples));
+  assert.ok(
+    examples.some(s => /^{ ?x ?}$/.test(s) && g.match(s).succeeded()),
+    JSON.stringify(examples)
+  );
+});
+
+test('grammarExamples: zero repetitions, violated lookaheads, and line breaks', () => {
+  const g = ohm.grammar(`
+    G {
+      Start = Item*
+      Item = number | name
+      number = digit+ ("e" digit+)?
+      name = ~"if" letter+
+    }
+  `);
+  const inputs = grammarExamples(g as any);
+  assert.ok(
+    inputs.some(s => /^\d+e$/.test(s)),
+    'an exponent with no digits'
+  );
+  assert.ok(inputs.includes('if'), 'the excluded word');
+  assert.ok(
+    inputs.some(s => s.includes('\n')),
+    'a line break'
+  );
+});
+
+test('grammarExamples: grammars that override `spaces`', () => {
+  for (const spaces of ['(~"\\n" space)*', '" "*', '"_"*', '""']) {
+    const g = ohm.grammar(`G { Start = ("a" | "b") "c"+  spaces := ${spaces} }`);
+    const valid = grammarExamples(g as any).filter(s => g.match(s).succeeded());
+    for (const c of ['a', 'b'])
+      assert.ok(
+        valid.some(s => s.startsWith(c)),
+        `${spaces}: ${c}`
+      );
+  }
+});
+
+test('grammarExamples: stress inputs', () => {
+  const inputs = grammarExamples(json as any);
+  const has = (re: RegExp) =>
+    assert.ok(
+      inputs.some(s => re.test(s)),
+      String(re)
+    );
+  has(/"a{64}"/); // Lengths.
+  for (let n = 0; n < 16; n++) has(new RegExp(`"a{${n}}\\\\n"`)); // Offsets.
+  has(/^(\[ ?){129}/); // Nesting.
+  has(/"\u20AC"/); // Wide characters.
+  has(/^trux$/);
+  has(/\\u\w*g/);
+  has(/^ {64}\d$/);
+  const valid = inputs.filter(s => json.match(s).succeeded());
+  assert.ok(valid.length > inputs.length * 0.8, `${valid.length} of ${inputs.length}`);
+});
+
+test('grammarExamples: leaves out inputs that Ohm itself overflows on', () => {
+  let limit = 0;
+  const g: any = Object.create(json, {
+    match: {
+      value: (s: string, startRule: string) => {
+        if (/^(\[ ?){50}/.test(s)) {
+          limit++;
+          throw new RangeError('Maximum call stack size exceeded');
+        }
+        return json.match(s, startRule);
+      },
+    },
+  });
+  const inputs = grammarExamples(g);
+  assert.ok(limit > 0);
+  assert.ok(inputs.some(s => /^(\[ ?){33}/.test(s)));
+  assert.ok(!inputs.some(s => /^(\[ ?){50}/.test(s)));
+});
+
+test('assertConformance: the examples alone catch bugs in optimisations', () => {
+  const passes = (bug: JsonBug) => {
+    try {
+      assertConformance(json as any, s => fastJson(s, bug), {toAST, numRuns: 0});
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const missed = JSON_BUGS.filter(passes);
+  // This one needs a string whose contents look like a number.
+  assert.deepEqual(missed, ['internedNumbers']);
+  assert.throws(() =>
+    assertConformance(json as any, s => fastJson(s, 'internedNumbers'), {
+      toAST,
+      seed: 1,
+      numRuns: 3000,
+    })
+  );
+});

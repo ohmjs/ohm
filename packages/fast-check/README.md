@@ -169,15 +169,19 @@ reference when it accepts an input.
 It checks two kinds of input:
 
 1. **Examples**: a deterministic set (computed once per grammar, and cached).
-   Short valid inputs that together cover every alternative in the grammar,
-   and inputs at the boundary of the language. E.g. zero repetitions of each
-   `e+`, the excluded word of each `~e`, line breaks and comments between
-   tokens, and keywords in place of identifiers.
+   Short inputs that vary one place in the grammar at a time:
+   - every alternative of a rule, everywhere that it's used
+   - inputs at the boundary of the language: zero repetitions of each `e+`, the
+     excluded word of each `~e`, line breaks and comments between tokens, and
+     keywords in place of identifiers
+   - stress inputs, aimed at mistakes in optimised parsers: long runs, escapes at
+     every offset in a string, deep nesting, wide characters, and near misses of
+     keywords
 2. **Random inputs**: valid inputs (see `grammarArbitrary`), and near misses
    (valid inputs with a few small mutations, which are mostly invalid).
 
 The examples are the more effective of the two at finding bugs; random inputs
-find the ones that need combinations, like operator associativity.
+find the ones that need combinations, like operator precedence.
 
 Options:
 
@@ -277,18 +281,13 @@ node can be replaced by a descendant that could appear in its place (e.g.
 `{"":{},"\n":{}}` shrinks to `"\n"`). Every shrink candidate goes through the
 validity check.
 
-**Examples.** The covering inputs are generated in the spirit of Purdom's
-sentence generator (Purdom, "A sentence generator for testing parsers", BIT
-1972): for each alternative not yet covered, deepest first, the shortest valid
-input from a few derivations that include it, as shallow as possible. The
-boundary inputs are derived from them, partly by grammar-based mutation
-testing (Offutt, Ammann & Liu, 2006): each `e+` and `~e` in the grammar is
-mutated, and inputs are generated from the mutated grammar.
-
-| Grammar       | Examples | Of which cover every alternative |
-| ------------- | -------- | -------------------------------- |
-| arith (tests) | 128      | 7                                |
-| ES5           | 8,374    | 185                              |
+**Examples.** These don't use the random generator. A single walk over the grammar
+keeps track of a short context for each place in it: what goes before and after, to
+make a complete input. Then it varies what's in that place. Trying every
+alternative of a rule in each place it's used is _context-dependent branch
+coverage_ (Lämmel, "Grammar testing", FASE 2001), and violating the constraints in
+the grammar is a form of grammar-based mutation testing (Offutt, Ammann & Liu,
+2006). There are 10,923 examples for ES5, which take about 3 seconds to generate.
 
 ## Case studies
 
@@ -298,12 +297,12 @@ realistic bugs planted one at a time to measure how good the checks are:
 
 | Check                    | Acceptance only | With spans |
 | ------------------------ | --------------- | ---------- |
-| Examples (8,374 inputs)  | 14              | 17         |
-| Random inputs (500 runs) | 3               | 5          |
+| Examples (10,923 inputs) | 14              | 17         |
+| Random inputs (500 runs) | 3–6             | 5–9        |
 
-The examples do most of the work: before the boundary inputs existed, all of
-the checks together caught 7. Spans add the bugs that accept exactly the
-right inputs, like right-associative commas.
+(The random inputs were tried with five seeds.) The examples do most of the work.
+Spans add the bugs that accept exactly the right inputs, like right-associative
+commas.
 
 **The ES5 grammar vs. acorn**: checking that they accept and reject the same
 inputs, apart from early errors (which a context-free grammar isn't expected to

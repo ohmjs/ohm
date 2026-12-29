@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import {runAll} from './command.ts';
 import type {Parser} from './command.ts';
 import {checkInput} from './compare.ts';
-import {boundarySuite, coveringSuite} from './coveringSuite.ts';
+import {WIDE_CHARS, grammarExamples} from './examples.ts';
 import {grammarArbitraryWith} from './generator.ts';
 import type {GrammarArbitraryOptions} from './generator.ts';
 import {nearMissArbitrary} from './nearMiss.ts';
@@ -24,7 +24,11 @@ export function conformanceInputs(
   const genOpts = {targeted: true, boundary: true, ...opts};
   const valid = grammarArbitraryWith(grammar, genOpts);
   // Coverage is only recorded for the valid inputs.
-  const nearMisses = nearMissArbitrary(grammar, {...genOpts, coverage: undefined});
+  const nearMisses = nearMissArbitrary(grammar, {
+    ...genOpts,
+    coverage: undefined,
+    extraAlphabet: WIDE_CHARS,
+  });
   return fc.oneof(valid, nearMisses);
 }
 
@@ -95,23 +99,11 @@ export function assertConformance(
 
 const examplesCache = new WeakMap<GrammarLike, Map<string | undefined, string[]>>();
 
-/**
- * A small, deterministic set of inputs: short valid inputs that together
- * cover every alternative in the grammar, and inputs right at the boundary
- * of the language. E.g. zero repetitions of `e+`, the excluded `e` in `~e`,
- * line breaks and comments between tokens, and keywords in place of
- * identifiers. (Computing them takes a few seconds for a big grammar, so
- * they're cached.)
- */
+/** `grammarExamples`, cached: they take a few seconds to compute for a big grammar. */
 export function conformanceExamples(grammar: GrammarLike, startRule?: string): string[] {
   let byRule = examplesCache.get(grammar);
   if (!byRule) examplesCache.set(grammar, (byRule = new Map()));
   let examples = byRule.get(startRule);
-  if (!examples) {
-    const covering = coveringSuite(grammar, {startRule});
-    const boundary = boundarySuite(grammar, {startRule, covering});
-    examples = [...new Set([...covering.examples, ...boundary])];
-    byRule.set(startRule, examples);
-  }
+  if (!examples) byRule.set(startRule, (examples = grammarExamples(grammar, {startRule})));
   return examples;
 }
