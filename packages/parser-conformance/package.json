@@ -1,5 +1,5 @@
 {
-  "name": "@ohm-js/fast-check",
+  "name": "@ohm-js/parser-conformance",
   "version": "0.1.0",
   "private": true,
   "description": "Check parsers against an Ohm grammar, as an executable specification",

@@ -1,4 +1,4 @@
-# @ohm-js/fast-check (prototype)
+# @ohm-js/parser-conformance (prototype)
 
 Use an [Ohm](https://ohmjs.org) grammar as an **executable specification**:
 the reference model that another implementation of the language, such as a
@@ -7,7 +7,7 @@ fast, hand-written parser, is tested against. Built on
 
 ```ts
 import * as ohm from 'ohm-js-legacy';
-import {assertConformance} from '@ohm-js/fast-check';
+import {assertConformance} from '@ohm-js/parser-conformance';
 
 const g = ohm.grammar(source);
 
