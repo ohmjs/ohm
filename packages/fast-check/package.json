@@ -2,7 +2,7 @@
   "name": "@ohm-js/fast-check",
   "version": "0.1.0",
   "private": true,
-  "description": "Generate random inputs from an Ohm grammar, as fast-check arbitraries",
+  "description": "Check parsers against an Ohm grammar, as an executable specification",
   "keywords": ["ohm", "ohm-js", "fast-check", "property-based testing", "fuzzing"],
   "license": "MIT",
   "author": "Patrick Dubroy <pdubroy@gmail.com>",

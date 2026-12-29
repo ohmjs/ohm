@@ -18,8 +18,43 @@ test('my parser accepts exactly the language of the grammar', () => {
 ```
 
 That checks acceptance: `myParser` must reject exactly the inputs the grammar
-rejects. To also check the structure of what it parses, have it return
-**spans**, and list the labels to compare:
+rejects. To also check what it produces, define the AST with an ordinary Ohm
+operation. The grammar and its semantics are then the _reference
+implementation_, and `myParser` must produce the same AST:
+
+```ts
+const semantics = g.createSemantics().addOperation('toAST', {/* ... */});
+
+assertConformance(g, input => myParser(input), {
+  toAST: match => semantics(match).toAST(),
+});
+```
+
+When it fails, you get a small counterexample, and what's different:
+
+```
+Parser disagrees with the grammar on "[1, \"2\"]"
+  at elements[1].type: expected "String", got "Number"
+```
+
+## ASTs
+
+The AST can have any shape, but it must be a JSON value, so that it means the
+same thing in every language. Anything that JSON can't represent (`-0`, a
+`RegExp`, a `Map`, etc.) is an error. For literals, the source text is usually
+the best choice: `{"type": "Number", "raw": "1e400"}`.
+
+- Properties can be in any order. In JavaScript, a property that's undefined is
+  the same as a missing one, but null isn't.
+- The AST itself can't be null, since that means the input is rejected.
+- For positions, use integer properties called `start` and `end`. In Ohm (and
+  JavaScript), they count UTF-16 code units. If your parser works with bytes, use
+  `offsetUnit: 'utf8'`, which converts the reference's positions to byte offsets.
+
+## Spans
+
+If you don't want to define an AST, you can compare **spans** instead. Have the
+parser return them, and list the labels to compare:
 
 ```ts
 assertConformance(g, input => mySpans(myParser(input)), {
@@ -27,18 +62,17 @@ assertConformance(g, input => mySpans(myParser(input)), {
 });
 ```
 
-When it fails, you get a minimal counterexample, and what's different:
-
 ```
 Parser disagrees with the grammar on "a-b-c"
   missing  AddExp_minus  0-3  "a-b"
   extra    AddExp_minus  2-5  "b-c"
 ```
 
-See `test/reference-model.test.ts` for a complete example, with planted bugs
-in a hand-written parser.
+Spans are a weaker check than an AST, because they don't say anything about tokens:
+`x+1` and `1+x` have the same ones.
 
-## Spans
+See `test/reference-model.test.ts` for a complete example, with planted bugs in a
+hand-written parser.
 
 A span is `[label, start, end]`: a syntactic construct, and the part of the
 input it covers. The label is a rule name, or a case name like `AddExp_plus`
@@ -71,8 +105,8 @@ since the grammar nests it.)
 
 Checks `parse` against the grammar, and throws on the first disagreement. On
 every input, `parse` must return null if and only if the grammar rejects it.
-With `observe`, it must return its spans when it accepts an input, and they
-must be the same as the grammar's, for the observed labels.
+With `toAST` or `observe`, it must also return the same AST or spans as the
+reference when it accepts an input.
 
 It checks two kinds of input:
 
@@ -90,12 +124,16 @@ find the ones that need combinations, like operator associativity.
 Options:
 
 - `startRule`: defaults to the grammar's default start rule.
+- `toAST`: turns a match into the AST that the parser must produce (see
+  [ASTs](#asts)).
+- `offsetUnit`: what positions count, `'utf16'` (the default) or `'utf8'`.
 - `observe`: the labels whose spans to compare (default: none). An unknown
   label, or a lexical rule, is an error.
 - Any of fast-check's parameters, e.g. `numRuns` (the number of random inputs;
   default 100) or `seed`.
 
-Throwing from `parse` counts as a failure; return null to reject an input.
+Throwing from `parse`, or returning false or undefined, counts as a failure;
+return null to reject an input.
 
 ### `conformanceProperty(grammar, parse, options?)`
 
