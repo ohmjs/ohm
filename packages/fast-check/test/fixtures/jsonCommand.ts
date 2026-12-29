@@ -11,7 +11,8 @@ const bug = JSON_BUGS.find(b => b === mode);
 const out: string[] = [];
 for await (const line of readline.createInterface({input: process.stdin})) {
   const input = JSON.parse(line);
-  if (input === '[null]' && mode === 'crash') process.abort();
+  // Not `process.abort()`, since that can be slow, if the system saves a core dump.
+  if (input === '[null]' && mode === 'crash') process.kill(process.pid, 'SIGKILL');
   if (input === '[null]' && mode === 'hang') for (;;);
   if (input === '[null]' && mode === 'truncated') continue;
   out.push(`${JSON.stringify(fastJson(input, bug))}\n`);

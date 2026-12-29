@@ -45,7 +45,10 @@ test('commandParser: crashes, hangs, and protocol errors', () => {
       )
     );
   // It's blamed on the right input, even though all of the output was lost.
-  assert.match(run('crash'), /fails on 1 of 4 .*\n\nParser threw on "\[null\]".*SIGABRT/s);
+  assert.match(
+    run('crash'),
+    /fails on 1 of 4 .*\n\nParser threw on "\[null\]".*was killed by SIGKILL/s
+  );
   assert.match(
     run('hang'),
     /fails on 1 of 4 .*\n\nParser threw on "\[null\]".*no result after/s
