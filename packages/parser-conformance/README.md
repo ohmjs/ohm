@@ -313,9 +313,9 @@ catch), found the bugs fixed in ohmjs/ohm#626.
 
 ## Known limitations
 
-- Spans (and so `assertConformance`, `conformanceProperty` and
-  `referenceSpans`) need a grammar from `ohm-js-legacy` (v17), or another
-  version with the same semantics API. That's the only version tested so far.
+- It only works with Ohm v17 (`ohm-js-legacy` in this repo, `ohm-js` on npm). With a
+  v18 grammar, everything that takes a grammar fails, including `grammarArbitrary`.
+  `assertCorpus` doesn't need a grammar, so it can check a corpus built with v17.
 - PEG-specific behavior that generation ignores (lookahead, ordered choice,
   greedy repetition) is left to the validity check. It discards about 7% of
   raw ES5 derivations, and about half for Ohm's own grammar.
