@@ -80,6 +80,12 @@ means rejection. Nested `null` values are fine.
   bytes, set `offsetUnit: 'utf8'`. This converts every integer property named
   `start` or `end` in the **expected** AST. Array elements aren't converted.
 
+If the language has a standard AST, such as [ESTree](https://github.com/estree/estree)
+for JavaScript, consider using it. You can then check your Ohm semantics against
+existing parsers before relying on them. For an example, see
+[the ESTree semantics for ES5](examples/es5-estree.ts) and
+[the comparison with Acorn](examples/es5-vs-acorn.ts).
+
 ## Testing parsers written in other languages
 
 `commandParser` wraps a separate program for use with `assertConformance`

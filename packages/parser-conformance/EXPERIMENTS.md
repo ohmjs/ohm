@@ -48,10 +48,29 @@ ES5 inputs took 3.62 and 3.68 seconds before, and 3.14 and 3.02 seconds after.
 We reused the grammar for the second seed and reversed the order of the two
 versions. These timings exclude running the parser under test.
 
+## Does Acorn agree with the ES5 reference?
+
+[`examples/es5-estree.ts`](examples/es5-estree.ts) defines Ohm semantics that produce
+an ESTree AST. [`examples/es5-vs-acorn.ts`](examples/es5-vs-acorn.ts) compares them
+with Acorn, to find mistakes in the reference itself. Both produced the same AST for
+every input that both accept, including files from 168 npm packages.
+
+They disagree about whether to accept some inputs, which the comparison skips:
+
+- Early errors, like `return` outside a function, which we don't expect the grammar to
+  catch.
+- Acorn accepts `08` and `"\8"`, like JavaScript engines do, but ES5 doesn't.
+- `for (var a = 1 in b);` is valid in ES5, but Acorn rejects it.
+- The grammar accepts a regular expression on a new line after an expression, where
+  JavaScript would treat its first `/` as division. E.g. `a`, then `/)/`.
+- The grammar accepts an identifier character right after a number, as in `3in a`.
+- The grammar accepts letters outside the BMP in identifiers, which ES5 doesn't.
+  A few other differences come from the version of Unicode.
+
 ## Other checks
 
-Comparing the ES5 grammar with Acorn, excluding early errors, revealed the
-grammar bugs fixed in [#626](https://github.com/ohmjs/ohm/pull/626).
+An earlier comparison of the ES5 grammar with Acorn, excluding early errors,
+revealed the grammar bugs fixed in [#626](https://github.com/ohmjs/ohm/pull/626).
 The original cross-language experiment checked a Go JSON parser against
 2,955 inputs using `commandParser` and UTF-8 byte offsets.
 
