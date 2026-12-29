@@ -37,12 +37,9 @@ test('commandParser: crashes, hangs, and protocol errors', () => {
   const inputs = ['1', '[2]', '[null]', '[4]'];
   const corpus = buildCorpus(g, {toAST, numRuns: 0, inputs});
   corpus.entries.length = inputs.length;
-  const run = (mode: string) =>
+  const run = (mode: string, timeout?: number) =>
     messageOf(() =>
-      assertCorpus(
-        corpus,
-        commandParser(process.execPath, [jsonCommand, mode], {timeout: 2000})
-      )
+      assertCorpus(corpus, commandParser(process.execPath, [jsonCommand, mode], {timeout}))
     );
   // It's blamed on the right input, even though all of the output was lost.
   assert.match(
@@ -50,7 +47,7 @@ test('commandParser: crashes, hangs, and protocol errors', () => {
     /fails on 1 of 4 .*\n\nParser threw on "\[null\]".*was killed by SIGKILL/s
   );
   assert.match(
-    run('hang'),
+    run('hang', 2000),
     /fails on 1 of 4 .*\n\nParser threw on "\[null\]".*no result after/s
   );
   assert.match(run('truncated'), /wrote only 3 lines of output for 4 inputs/);
