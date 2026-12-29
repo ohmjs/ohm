@@ -43,6 +43,25 @@ check it without running Ohm every time, save a [corpus](#corpora).
 See `test/reference-model.test.ts` for a complete example, with planted bugs
 in a hand-written parser.
 
+## Rejecting an input
+
+The parser must return null to reject an input. If it throws, that's a failure, even
+if the input is invalid: otherwise, a crash would look like a rejection.
+
+Many JavaScript parsers do throw when an input is invalid, so they need a wrapper. Only
+catch the error that they throw for that, not every error:
+
+```ts
+const parse = input => {
+  try {
+    return acorn.parse(input, {ecmaVersion: 5});
+  } catch (e) {
+    if (e instanceof SyntaxError) return null;
+    throw e;
+  }
+};
+```
+
 ## ASTs
 
 The AST can have any shape, but it must be a JSON value, so that it means the
@@ -152,8 +171,8 @@ Options:
 - Any of fast-check's parameters, e.g. `numRuns` (the number of random inputs;
   default 100) or `seed`.
 
-Throwing from `parse`, or returning false or undefined, counts as a failure;
-return null to reject an input.
+Throwing from `parse`, or returning false or undefined, counts as a failure; return
+null to [reject an input](#rejecting-an-input).
 
 ### `conformanceProperty(grammar, parse, options?)`
 

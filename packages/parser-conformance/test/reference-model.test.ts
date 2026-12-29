@@ -126,6 +126,14 @@ test('the parser contract', () => {
     run(() => {
       throw new TypeError('oops');
     })!,
-    /^Parser threw on "1\+2" \(the grammar accepts it\): TypeError: oops/
+    /^Parser threw on "1\+2" \(the grammar accepts it\): TypeError: oops$/
+  );
+  const throwIfInvalid = (s: string) => {
+    if (arith.match(s).failed()) throw new SyntaxError('oops');
+    return true;
+  };
+  assert.throws(
+    () => assertConformance(arith as any, throwIfInvalid),
+    /\(the grammar rejects it\): SyntaxError: oops\n {2}If that's how .* return null instead/
   );
 });

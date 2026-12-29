@@ -24,9 +24,12 @@ export function checkInput(
     actual = parse(input);
   } catch (e) {
     const which = accepts ? 'accepts' : 'rejects';
+    const hint = accepts
+      ? ''
+      : "\n  If that's how it rejects an input, it should return null instead. Anything else is a crash.";
     return {
       category: `threw ${String(e).slice(0, 80)}`,
-      message: `Parser threw on ${show(input)} (the grammar ${which} it): ${e}`,
+      message: `Parser threw on ${show(input)} (the grammar ${which} it): ${e}${hint}`,
     };
   }
   if (actual === undefined || (actual === false && comparison !== 'ast')) {
