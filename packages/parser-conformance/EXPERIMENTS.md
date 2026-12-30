@@ -68,10 +68,10 @@ with the available stack.
 
 | Seed | Matching ASTs | Both rejected | Skipped disagreements |
 | --- | ---: | ---: | ---: |
-| 1 | 7,187 | 4,236 | 775 |
-| 2 | 7,221 | 4,212 | 776 |
-| 3 | 7,254 | 4,176 | 734 |
-| 4 | 7,256 | 4,163 | 774 |
+| 1 | 7,239 | 4,271 | 727 |
+| 2 | 7,250 | 4,258 | 760 |
+| 3 | 7,256 | 4,238 | 734 |
+| 4 | 7,271 | 4,254 | 767 |
 
 ### Which disagreements does the script skip?
 
@@ -82,12 +82,11 @@ error messages and patterns in the input to recognize these cases:
   regular expression syntax and flags.
 - Acorn accepts `08`, `"\8"`, and `"\68"` in non-strict code. The grammar
   rejects them. Acorn reads `"\68"` as the escape `\6` followed by `8`.
+- Acorn accepts function declarations in statement positions in non-strict code.
 - ES5 allows `for (var a = 1 in b);`, but Acorn rejects it.
 - The grammar can insert a semicolon before a slash that JavaScript treats as
   division. For example, it accepts `a` followed by `/)/` on the next line.
-- The grammar accepts an identifier immediately after a number, as in `3in a`.
-- The grammar accepts some letters outside the Basic Multilingual Plane in
-  identifiers. The parsers also use different Unicode tables.
+- The parsers use different Unicode tables for identifiers.
 
 These checks are approximate. Other differences still fail the comparison.
 For example, `ES5Lax` doesn't enforce strict mode after `"use strict"`.

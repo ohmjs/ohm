@@ -41,7 +41,6 @@ const KNOWN_ERRORS = [
   /^Escape sequence in keyword/,
   /^Invalid regular expression/, // Its pattern, or its flags.
   /^for-in loop variable declaration may not have an init/, // Valid in ES5.
-  /^Identifier directly after number/, // The grammar accepts e.g. `3in a`.
 ];
 
 // A `/` that isn't part of a comment, with only space and comments before it on its line.
@@ -68,8 +67,38 @@ function knownRejection(input: string, error: SyntaxError): boolean {
   );
 }
 
+/** Does Acorn accept a function declaration anywhere a Statement is allowed? */
+function hasFunctionDeclarationAsStatement(ast: acorn.Program): boolean {
+  let found = false;
+  const visit = (node: any, inSourceElements: boolean): void => {
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child, inSourceElements);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'Program') {
+      visit(node.body, true);
+      return;
+    }
+    if (node.type === 'FunctionDeclaration' && !inSourceElements) found = true;
+    const isFunction =
+      node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression';
+    for (const [key, child] of Object.entries(node)) {
+      if (isFunction && key === 'body' && (child as any)?.type === 'BlockStatement') {
+        visit((child as any).body, true);
+      } else {
+        visit(child, false);
+      }
+    }
+  };
+  visit(ast, true);
+  return found;
+}
+
 /** Only called when Ohm rejects a program that Acorn accepts. */
-function knownExtension(input: string): boolean {
+function knownExtension(input: string, ast: acorn.Program): boolean {
+  // Acorn allows function declarations in statement positions in non-strict code.
+  if (hasFunctionDeclarationAsStatement(ast)) return true;
   // Two Mongolian characters changed Unicode categories.
   if (/[\u1885\u1886]/.test(input)) return true;
   // In non-strict code Acorn accepts `08`, `\8`, and a short octal escape
@@ -113,7 +142,7 @@ export function checkAcorn(corpus: Corpus) {
       if (expected !== null && knownRejection(input, result)) return false;
       results.set(input, null);
     } else {
-      if (expected === null && knownExtension(input)) return false;
+      if (expected === null && knownExtension(input, result)) return false;
       results.set(input, normalize(result));
     }
     return true;
