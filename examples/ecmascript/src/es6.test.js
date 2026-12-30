@@ -6,6 +6,14 @@ import initES6 from './es6.js';
 
 const es6 = initES6(ohm, {ES5: es5.grammar}, es5.semantics);
 
+test('identifiers outside the BMP', t => {
+  const ch = cp => String.fromCodePoint(cp);
+  for (const cp of [0x10400, 0x1d491]) {
+    t.true(es6.grammar.match(`var ${ch(cp)};`).succeeded(), `U+${cp.toString(16)}`);
+    t.true(es6.grammar.match(`var a${ch(cp)};`).succeeded(), `U+${cp.toString(16)}`);
+  }
+});
+
 test('template literals', t => {
   es6.grammar;
   const succeeds = str => {

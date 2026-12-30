@@ -1,7 +1,6 @@
 ES6 <: ES5 {
-  // Unlike ES5, ES6 identifiers may contain characters outside the BMP.
-  identifierStart := letter | "$" | "_"
-                  | "\\" unicodeEscapeSequence -- escaped
+  // ES6 allows identifier letters outside the BMP.
+  identifierStart += letter
 
   AssignmentExpression<guardIn> += ArrowFunction<guardIn>
 

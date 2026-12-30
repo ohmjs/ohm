@@ -82,7 +82,7 @@ error messages and patterns in the input to recognize these cases:
   regular expression syntax and flags.
 - Acorn accepts `08`, `"\8"`, and `"\68"` in non-strict code. The grammar
   rejects them. Acorn reads `"\68"` as the escape `\6` followed by `8`.
-- Acorn accepts function declarations in statement positions in non-strict code.
+- Acorn accepts function declarations in statement positions.
 - ES5 allows `for (var a = 1 in b);`, but Acorn rejects it.
 - The grammar can insert a semicolon before a slash that JavaScript treats as
   division. For example, it accepts `a` followed by `/)/` on the next line.

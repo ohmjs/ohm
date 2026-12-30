@@ -60,8 +60,8 @@ importers:
         specifier: ^6.0.0
         version: 6.2.0(rollup@4.43.0)
       ohm-js:
-        specifier: ^17.0.0
-        version: 17.2.1
+        specifier: ^17.5.0
+        version: 17.5.0
 
   examples/indentation-sensitive:
     dependencies:
@@ -2624,6 +2624,10 @@ packages:
 
   ohm-js@17.2.1:
     resolution: {integrity: sha512-4cXF0G09fAYU9z61kTfkNbKK1Kz/sGEZ5NbVWHoe9Qi7VB7y+Spwk051CpUTfUENdlIr+vt8tMV4/LosTE2cDQ==}
+    engines: {node: '>=0.12.1'}
+
+  ohm-js@17.5.0:
+    resolution: {integrity: sha512-l4Sa7026+6jsvYbt0PXKmL+f+ML32fD++IznLgxDhx2t9Cx6NC7zwRqblCujPHGGmkQerHoeBzRutdxaw/S72g==}
     engines: {node: '>=0.12.1'}
 
   on-finished@2.4.1:
@@ -5653,6 +5657,8 @@ snapshots:
   obug@2.1.1: {}
 
   ohm-js@17.2.1: {}
+
+  ohm-js@17.5.0: {}
 
   on-finished@2.4.1:
     dependencies:
