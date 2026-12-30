@@ -6,10 +6,18 @@ import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 import * as acorn from 'acorn';
+import * as ohm from 'ohm-js-legacy';
 
 import {assertCorpus, buildCorpus} from '../index.ts';
 import type {Corpus} from '../index.ts';
 import {es5, toESTree} from './es5-estree.ts';
+
+const acornES5 = ohm.grammar(
+  `AcornES5 <: ES5Lax {
+    Statement += FunctionDeclaration
+  }`,
+  {ES5Lax: es5}
+);
 
 function parseWithAcorn(input: string): acorn.Program | SyntaxError {
   try {
@@ -67,38 +75,10 @@ function knownRejection(input: string, error: SyntaxError): boolean {
   );
 }
 
-/** Does Acorn accept a function declaration anywhere a Statement is allowed? */
-function hasFunctionDeclarationAsStatement(ast: acorn.Program): boolean {
-  let found = false;
-  const visit = (node: any, inSourceElements: boolean): void => {
-    if (Array.isArray(node)) {
-      for (const child of node) visit(child, inSourceElements);
-      return;
-    }
-    if (!node || typeof node !== 'object') return;
-    if (node.type === 'Program') {
-      visit(node.body, true);
-      return;
-    }
-    if (node.type === 'FunctionDeclaration' && !inSourceElements) found = true;
-    const isFunction =
-      node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression';
-    for (const [key, child] of Object.entries(node)) {
-      if (isFunction && key === 'body' && (child as any)?.type === 'BlockStatement') {
-        visit((child as any).body, true);
-      } else {
-        visit(child, false);
-      }
-    }
-  };
-  visit(ast, true);
-  return found;
-}
-
 /** Only called when Ohm rejects a program that Acorn accepts. */
-function knownExtension(input: string, ast: acorn.Program): boolean {
-  // Acorn allows function declarations in statement positions in non-strict code.
-  if (hasFunctionDeclarationAsStatement(ast)) return true;
+function knownExtension(input: string): boolean {
+  // Acorn also allows function declarations in statement positions.
+  if (acornES5.match(input).succeeded()) return true;
   // Two Mongolian characters changed Unicode categories.
   if (/[\u1885\u1886]/.test(input)) return true;
   // In non-strict code Acorn accepts `08`, `\8`, and a short octal escape
@@ -142,7 +122,7 @@ export function checkAcorn(corpus: Corpus) {
       if (expected !== null && knownRejection(input, result)) return false;
       results.set(input, null);
     } else {
-      if (expected === null && knownExtension(input, result)) return false;
+      if (expected === null && knownExtension(input)) return false;
       results.set(input, normalize(result));
     }
     return true;
