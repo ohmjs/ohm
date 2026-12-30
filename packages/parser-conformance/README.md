@@ -105,6 +105,10 @@ hand-written cases, and Underscore.js. See
 [the experiment notes](EXPERIMENTS.md#does-acorn-agree-with-the-es5-reference)
 for how it handles differences between the parsers.
 
+[`examples/es5-estree-v18.ts`](examples/es5-estree-v18.ts) is the same ESTree
+operation ported to the v18 CST and operation API. The migration test compares
+it with the v17 reference on the same corpus.
+
 ## Testing parsers written in other languages
 
 `commandParser` wraps a separate program for use with `assertConformance`
