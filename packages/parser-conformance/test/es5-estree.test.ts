@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
+
+import * as ohm from 'ohm-js-legacy';
 
 import {checkAcorn, extraInputs} from '../examples/es5-vs-acorn.ts';
 import {es5, toESTree} from '../examples/es5-estree.ts';
@@ -95,6 +98,19 @@ test('fixed lexical bugs are rejected instead of skipped', () => {
     assert.equal(expected, null, input);
   }
   assert.deepEqual(checkAcorn(corpus), {accepted: 0, rejected: inputs.length, skipped: 0});
+});
+
+test('ES6 identifiers allow letters outside the BMP', () => {
+  const dir = new URL('../../../examples/ecmascript/src/', import.meta.url);
+  const es5 = ohm.grammars(fs.readFileSync(new URL('es5.ohm', dir), 'utf-8')).ES5;
+  const es6 = ohm.grammar(fs.readFileSync(new URL('es6.ohm', dir), 'utf-8'), {ES5: es5});
+  for (const cp of [0x10400, 0x1d491]) {
+    const char = String.fromCodePoint(cp);
+    assert.equal(es5.match(`var ${char};`).succeeded(), false, `ES5 start U+${cp.toString(16)}`);
+    assert.equal(es5.match(`var a${char};`).succeeded(), false, `ES5 part U+${cp.toString(16)}`);
+    assert.equal(es6.match(`var ${char};`).succeeded(), true, `ES6 start U+${cp.toString(16)}`);
+    assert.equal(es6.match(`var a${char};`).succeeded(), true, `ES6 part U+${cp.toString(16)}`);
+  }
 });
 
 test('count matching rejections even if the input resembles a known difference', () => {
