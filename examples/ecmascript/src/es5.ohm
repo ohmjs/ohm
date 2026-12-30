@@ -63,7 +63,9 @@ ES5 {
   identifier (an identifier) = ~reservedWord identifierName
   identifierName = identifierStart identifierPart*
 
-  identifierStart = letter | "$" | "_"
+  // ES5 source text is a sequence of UTF-16 code units, so non-BMP
+  // characters are not valid in identifiers.
+  identifierStart = ~("\u{10000}".."\u{10FFFF}") letter | "$" | "_"
                   | "\\" unicodeEscapeSequence -- escaped
   identifierPart = identifierStart | unicodeCombiningMark
                  | unicodeDigit | unicodeConnectorPunctuation
@@ -121,7 +123,9 @@ ES5 {
   // Note that the ordering of hexIntegerLiteral and decimalLiteral is reversed w.r.t. the spec
   // This is intentional: the order decimalLiteral | hexIntegerLiteral will parse
   // "0x..." as a decimal literal "0" followed by "x..."
-  numericLiteral = octalIntegerLiteral | hexIntegerLiteral | decimalLiteral
+  // The source character after a numeric literal must not be an identifier start
+  // or a decimal digit (e.g. `3in` is invalid).
+  numericLiteral = (octalIntegerLiteral | hexIntegerLiteral | decimalLiteral) ~(identifierStart | decimalDigit)
 
   decimalLiteral = decimalIntegerLiteral "." decimalDigit* exponentPart -- bothParts
                  |                       "." decimalDigit+ exponentPart -- decimalsOnly

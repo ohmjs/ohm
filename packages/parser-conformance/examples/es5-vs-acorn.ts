@@ -6,10 +6,18 @@ import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 import * as acorn from 'acorn';
+import * as ohm from 'ohm-js-legacy';
 
 import {assertCorpus, buildCorpus} from '../index.ts';
 import type {Corpus} from '../index.ts';
 import {es5, toESTree} from './es5-estree.ts';
+
+const acornES5 = ohm.grammar(
+  `AcornES5 <: ES5Lax {
+    Statement += FunctionDeclaration
+  }`,
+  {ES5Lax: es5}
+);
 
 function parseWithAcorn(input: string): acorn.Program | SyntaxError {
   try {
@@ -41,7 +49,6 @@ const KNOWN_ERRORS = [
   /^Escape sequence in keyword/,
   /^Invalid regular expression/, // Its pattern, or its flags.
   /^for-in loop variable declaration may not have an init/, // Valid in ES5.
-  /^Identifier directly after number/, // The grammar accepts e.g. `3in a`.
 ];
 
 // A `/` that isn't part of a comment, with only space and comments before it on its line.
@@ -70,6 +77,8 @@ function knownRejection(input: string, error: SyntaxError): boolean {
 
 /** Only called when Ohm rejects a program that Acorn accepts. */
 function knownExtension(input: string): boolean {
+  // Acorn also allows function declarations in statement positions.
+  if (acornES5.match(input).succeeded()) return true;
   // Two Mongolian characters changed Unicode categories.
   if (/[\u1885\u1886]/.test(input)) return true;
   // In non-strict code Acorn accepts `08`, `\8`, and a short octal escape

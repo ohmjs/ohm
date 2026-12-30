@@ -60,6 +60,14 @@ test('es5 - regressions', t => {
   t.false(accepts('1e+'));
   t.false(accepts('0.e-'));
 
+  // A numeric literal must not be followed by an identifier start or digit.
+  t.true(accepts('3 in a; 3 .toString(); 3..toString(); 0.5; 1e3;'));
+  t.false(accepts('3in a'));
+  t.false(accepts('3instanceof a'));
+  t.false(accepts('1.5in a'));
+  t.false(accepts('0x1in a'));
+  t.false(accepts('3a;'));
+
   // No line terminator is allowed between `throw` and its expression.
   t.true(accepts('throw 1; throw /* comment */ 1;'));
   t.false(accepts('throw\n1;'));
@@ -82,4 +90,10 @@ test('es5 - regressions', t => {
     t.true(accepts(`var a${ch(cp)};`), `U+${cp.toString(16)}`);
   }
   t.true(accepts(`var ${ch(0x16ee)};`), 'Nl as identifier start');
+
+  // Identifier characters are limited to the BMP.
+  t.true(accepts(`var ${ch(0x00e9)};`), 'BMP letter as identifier start');
+  t.false(accepts(`var ${ch(0x10400)};`), 'astral letter as identifier start');
+  t.false(accepts(`var a${ch(0x10400)};`), 'astral letter as identifier part');
+  t.false(accepts(`var a${ch(0x1d491)};`), 'astral letter as identifier part');
 });

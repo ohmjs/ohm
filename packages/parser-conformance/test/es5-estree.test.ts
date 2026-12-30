@@ -70,15 +70,31 @@ test('known differences between Acorn and the grammar', () => {
     '/a/x',
     'for (var a = 1 in b);',
     'a\n/)/',
-    '3in a',
-    'a * default\u{1D491}',
   ];
-  const acornOnly = ['08', '"\\8"', '"\\68"', '"\\019"', 'a = 09.5', '\u1885'];
+  const acornOnly = [
+    '08',
+    '"\\8"',
+    '"\\68"',
+    '"\\019"',
+    'a = 09.5',
+    '\u1885',
+    'if (a) function f() {}',
+    '{ function f() {} }',
+  ];
   const corpus = corpusOf([...ohmOnly, ...acornOnly]);
   for (const {input, expected} of corpus.entries) {
     assert.equal(expected !== null, ohmOnly.includes(input), input);
   }
   assert.equal(checkAcorn(corpus).skipped, corpus.entries.length);
+});
+
+test('fixed lexical bugs are rejected instead of skipped', () => {
+  const inputs = ['3in a', 'a * default\u{1D491}', 'var \u{10400};', 'var a\u{10400};'];
+  const corpus = corpusOf(inputs);
+  for (const {input, expected} of corpus.entries) {
+    assert.equal(expected, null, input);
+  }
+  assert.deepEqual(checkAcorn(corpus), {accepted: 0, rejected: inputs.length, skipped: 0});
 });
 
 test('count matching rejections even if the input resembles a known difference', () => {

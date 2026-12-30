@@ -1,4 +1,7 @@
 ES6 <: ES5 {
+  // ES6 allows identifier letters outside the BMP.
+  identifierStart += letter
+
   AssignmentExpression<guardIn> += ArrowFunction<guardIn>
 
   ArrowFunction<guardIn> = ArrowParameters<guardIn> #(spacesNoNL "=>") ConciseBody<guardIn>
