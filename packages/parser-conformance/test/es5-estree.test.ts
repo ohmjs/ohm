@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {checkAcorn, extraInputs} from '../examples/es5-vs-acorn.ts';
+import {es5, toESTree} from '../examples/es5-estree.ts';
+import type {Corpus} from '../index.ts';
+import {conformanceExamples} from '../src/conformance.ts';
+
+const parse = (input: string): any => {
+  const match = es5.match(input);
+  return match.succeeded() ? toESTree(match) : null;
+};
+
+const corpusOf = (inputs: string[]): Corpus => ({
+  comparison: 'ast',
+  offsetUnit: 'utf16',
+  entries: inputs.map(input => ({input, expected: parse(input)})),
+});
+
+test('ESTree positions: parentheses, comments and inserted semicolons', () => {
+  const input = ' if (a) (b) //;\n c ; ';
+  const program = parse(input);
+  const [branch, next] = program.body;
+  const text = (n: {start: number; end: number}) => input.slice(n.start, n.end);
+  assert.equal(text(program), input);
+  assert.equal(text(branch), 'if (a) (b)');
+  assert.equal(text(branch.test), 'a');
+  assert.equal(text(branch.consequent), '(b)');
+  assert.equal(text(branch.consequent.expression), 'b');
+  assert.equal(text(next), 'c ;');
+  assert.equal(text(next.expression), 'c');
+});
+
+test('ESTree reference: values', () => {
+  const values = (input: string) => parse(`[${input}]`).body[0].expression.elements;
+  assert.deepEqual(
+    values('010, 0x1F, .5e1, 1e999, "\\x41\\u0042\\103\\n\\q\\\r\n", /[/]/g').map(
+      (e: any) => e.value
+    ),
+    [8, 31, 5, null, 'ABC\nq', null]
+  );
+  assert.deepEqual(values(','), [null]);
+  assert.deepEqual(values('/[/]/g')[0].regex, {pattern: '[/]', flags: 'g'});
+});
+
+test('ESTree reference: round a long octal literal only once', () => {
+  const input = '04000000000000000011';
+  assert.equal(parse(input).body[0].expression.value, Number(`0o${input}`));
+  checkAcorn(corpusOf([input]));
+});
+
+test('a Unicode character inside a string cannot hide an AST mismatch', () => {
+  const corpus = corpusOf(['"\u1885"']);
+  corpus.entries[0].expected = {type: 'Wrong'};
+  assert.throws(() => checkAcorn(corpus), /expected "Wrong", got "Program"/);
+});
+
+test('ESTree reference: agrees with Acorn', () => {
+  assert.equal(checkAcorn(corpusOf(extraInputs)).accepted, extraInputs.length);
+  // The standalone script checks the full set of examples.
+  const sample = conformanceExamples(es5).filter((_, i) => i % 20 === 0);
+  checkAcorn(corpusOf(sample));
+});
+
+test('known differences between Acorn and the grammar', () => {
+  const ohmOnly = [
+    'a() = 1',
+    'break',
+    'return',
+    '/a/x',
+    'for (var a = 1 in b);',
+    'a\n/)/',
+    '3in a',
+    'a * default\u{1D491}',
+  ];
+  const acornOnly = ['08', '"\\8"', '"\\68"', '"\\019"', 'a = 09.5', '\u1885'];
+  const corpus = corpusOf([...ohmOnly, ...acornOnly]);
+  for (const {input, expected} of corpus.entries) {
+    assert.equal(expected !== null, ohmOnly.includes(input), input);
+  }
+  assert.equal(checkAcorn(corpus).skipped, corpus.entries.length);
+});
+
+test('count matching rejections even if the input resembles a known difference', () => {
+  const inputs = ['a * default + \u00e9', 'a b', 'var if', 'return )', '08 +'];
+  assert.equal(checkAcorn(corpusOf(inputs)).rejected, inputs.length);
+});
+
+test('the slash check handles long runs of comments without backtracking', () => {
+  const corpus = corpusOf([`)\n${'//'.repeat(1000)}${'/*a*/ '.repeat(1000)}`]);
+  corpus.entries[0].expected = {};
+  assert.throws(() => checkAcorn(corpus), /Parser rejects/);
+});
