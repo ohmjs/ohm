@@ -10,15 +10,19 @@ function initBuiltInSemantics(builtInRules) {
     empty() {
       return this.iteration();
     },
-    nonEmpty(first, _, rest) {
-      return this.iteration([first].concat(rest.children));
+    nonEmpty(first, sepOrRest, rest) {
+      const elements =
+        sepOrRest && sepOrRest.isList && sepOrRest.isList()
+          ? sepOrRest.collect((_, elem) => elem)
+          : rest.children;
+      return this.iteration([first].concat(elements));
     },
     self(..._children) {
       return this;
     },
   };
 
-  Semantics.BuiltInSemantics = Semantics.createSemantics(builtInRules, null).addOperation(
+  const builtInSemantics = Semantics.createSemantics(builtInRules, null).addOperation(
     'asIteration',
     {
       emptyListOf: actions.empty,
@@ -28,6 +32,8 @@ function initBuiltInSemantics(builtInRules) {
       _iter: actions.self,
     }
   );
+  builtInSemantics._getSemantics().operations.asIteration.isBuiltIn = true;
+  Semantics.BuiltInSemantics = builtInSemantics;
 }
 
 function initPrototypeParser(grammar) {

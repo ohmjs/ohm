@@ -145,14 +145,14 @@ export function duplicateParameterNames(ruleName, duplicates, source) {
 
 // Invalid parameter expression
 
-export function invalidParameter(ruleName, expr) {
+export function invalidParameter(ruleName, expr, v18 = false) {
   return createError(
     'Invalid parameter to rule ' +
       ruleName +
       ': ' +
       expr +
       ' has arity ' +
-      expr.getArity() +
+      expr.getArity(v18) +
       ', but parameter expressions must have arity 1',
     expr.source
   );

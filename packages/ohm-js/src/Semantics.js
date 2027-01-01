@@ -111,6 +111,39 @@ class Wrapper {
     return this._node.isOptional();
   }
 
+  isList() {
+    return this._node.isList();
+  }
+
+  isSeq() {
+    return this._node.isSeq();
+  }
+
+  collect(cb) {
+    return this._children().map(child => (child.isSeq() ? child.unpack(cb) : cb(child)));
+  }
+
+  unpack(cb) {
+    return cb(...this._children());
+  }
+
+  ifPresent(consume, orElse) {
+    const child = this.children[0];
+    if (child) {
+      return child.isSeq() ? child.unpack(consume) : consume(child);
+    }
+    if (orElse) return orElse();
+    return undefined;
+  }
+
+  isPresent() {
+    return this._node.isPresent();
+  }
+
+  isEmpty() {
+    return this._node.isEmpty();
+  }
+
   // Create a new _iter wrapper in the same semantics as this wrapper.
   iteration(optChildWrappers) {
     const childWrappers = optChildWrappers || [];
@@ -223,7 +256,9 @@ export class Semantics {
     let name;
 
     for (name in this.operations) {
-      this.operations[name].checkActionDict(this.grammar);
+      if (!(this.grammar._isV18 && this.operations[name].isBuiltIn)) {
+        this.operations[name].checkActionDict(this.grammar);
+      }
     }
 
     for (name in this.attributes) {
@@ -629,6 +664,11 @@ class Operation {
       // iteration node).
       const {ctorName} = nodeWrapper._node;
       let actionFn = this.actionDict[ctorName];
+      if (!actionFn && nodeWrapper.isSeq()) {
+        actionFn = this.actionDict._seq;
+      } else if (!actionFn && nodeWrapper.isIteration()) {
+        actionFn = this.actionDict._iter;
+      }
       if (actionFn) {
         globalActionStack.push([this, ctorName]);
         return actionFn.apply(nodeWrapper, nodeWrapper._children());

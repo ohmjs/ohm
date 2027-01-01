@@ -8,7 +8,7 @@ import * as pexprs from './pexprs.js';
 // Private stuff
 // --------------------------------------------------------------------
 
-const SPECIAL_ACTION_NAMES = ['_iter', '_terminal', '_nonterminal', '_default'];
+const SPECIAL_ACTION_NAMES = ['_iter', '_seq', '_terminal', '_nonterminal', '_default'];
 
 function getSortedRuleValues(grammar) {
   return Object.keys(grammar.rules)
@@ -27,10 +27,11 @@ let ohmGrammar;
 let buildGrammar;
 
 export class Grammar {
-  constructor(name, superGrammar, rules, optDefaultStartRule) {
+  constructor(name, superGrammar, rules, optDefaultStartRule, optIsV18 = false) {
     this.name = name;
     this.superGrammar = superGrammar;
     this.rules = rules;
+    this._isV18 = !!optIsV18;
     if (optDefaultStartRule) {
       if (!(optDefaultStartRule in rules)) {
         throw new Error(
@@ -156,7 +157,7 @@ export class Grammar {
     // This is considered to have arity 0, i.e. `((...args) => {}).length` is 0.
     return SPECIAL_ACTION_NAMES.includes(actionName)
       ? 0
-      : this.rules[actionName].body.getArity();
+      : this.rules[actionName].body.getArity(this._isV18);
   }
 
   _inheritsFrom(grammar) {
