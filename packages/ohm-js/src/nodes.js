@@ -151,6 +151,46 @@ export class NonterminalNode extends Node {
   }
 }
 
+// Lists and sequences (row-based iteration, used by v18 matching).
+
+export class ListNode extends Node {
+  constructor(children, childOffsets, matchLength, isOptional, v17Arity) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+    this.optional = isOptional;
+    this.v17Arity = v17Arity;
+  }
+
+  get ctorName() {
+    return '_list';
+  }
+
+  isList() {
+    return true;
+  }
+
+  isOptional() {
+    return this.optional;
+  }
+}
+
+export class SeqNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_seq';
+  }
+
+  isSeq() {
+    return true;
+  }
+}
+
 // Iterations
 
 export class IterationNode extends Node {

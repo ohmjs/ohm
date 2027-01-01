@@ -1,7 +1,7 @@
 import {Trace} from './Trace.js';
 import * as common from './common.js';
 import * as errors from './errors.js';
-import {IterationNode, NonterminalNode, TerminalNode} from './nodes.js';
+import {IterationNode, ListNode, NonterminalNode, SeqNode, TerminalNode} from './nodes.js';
 import * as pexprs from './pexprs-main.js';
 import {MAX_CODE_POINT} from './InputStream.js';
 
@@ -114,6 +114,11 @@ pexprs.Seq.prototype.eval = function (state) {
 };
 
 pexprs.Iter.prototype.eval = function (state) {
+  if (state._rowBasedIteration) {
+    return this.evalRowBased(state);
+  }
+
+  // Column-based iteration (v17): produces one IterationNode per column.
   const {inputStream} = state;
   const origPos = inputStream.pos;
   const arity = this.getArity();
@@ -164,6 +169,64 @@ pexprs.Iter.prototype.eval = function (state) {
     );
     state._bindingOffsets.push(offset);
   }
+  return true;
+};
+
+// Row-based iteration (v18): produces a single ListNode (or optional node)
+// whose children are the iteration rows. Multi-child rows are wrapped in
+// SeqNodes.
+pexprs.Iter.prototype.evalRowBased = function (state) {
+  const {inputStream} = state;
+  const origPos = inputStream.pos;
+  const isOptional = this instanceof pexprs.Opt;
+  const rows = [];
+  const rowOffsets = [];
+  let numMatches = 0;
+  let prevPos = origPos;
+
+  while (numMatches < this.maxNumMatches) {
+    const origBindingsLen = state._bindings.length;
+    if (!state.eval(this.expr)) {
+      break;
+    }
+    if (inputStream.pos === prevPos) {
+      throw errors.kleeneExprHasNullableOperand(this, state._applicationStack);
+    }
+    prevPos = inputStream.pos;
+    numMatches++;
+
+    const children = state._bindings.splice(origBindingsLen);
+    const childOffsets = state._bindingOffsets.splice(origBindingsLen);
+    if (children.length > 1) {
+      const rowStart = childOffsets[0];
+      const lastChild = children[children.length - 1];
+      const rowEnd = childOffsets[childOffsets.length - 1] + lastChild.matchLength;
+      const relativeOffsets = childOffsets.map(offset => offset - rowStart);
+      rows.push(new SeqNode(children, relativeOffsets, rowEnd - rowStart));
+      rowOffsets.push(rowStart);
+    } else if (children.length === 1) {
+      rows.push(children[0]);
+      rowOffsets.push(childOffsets[0]);
+    }
+  }
+  if (numMatches < this.minNumMatches) {
+    return false;
+  }
+
+  let offset = state.posToOffset(origPos);
+  let matchLength = 0;
+  if (numMatches > 0 && rows.length > 0) {
+    const lastRow = rows[rows.length - 1];
+    offset = rowOffsets[0];
+    matchLength = rowOffsets[rowOffsets.length - 1] + lastRow.matchLength - offset;
+  } else if (numMatches > 0) {
+    matchLength = inputStream.pos - origPos;
+  }
+
+  state._bindings.push(
+    new ListNode(rows, rowOffsets, matchLength, isOptional, this.getArity())
+  );
+  state._bindingOffsets.push(offset);
   return true;
 };
 
@@ -333,11 +396,12 @@ pexprs.Apply.prototype.reallyEval = function (state) {
 pexprs.Apply.prototype.evalOnce = function (expr, state) {
   const {inputStream} = state;
   const origPos = inputStream.pos;
+  const origNumBindings = state._bindings.length;
 
   if (state.eval(expr)) {
-    const arity = expr.getArity();
-    const bindings = state._bindings.splice(state._bindings.length - arity, arity);
-    const offsets = state._bindingOffsets.splice(state._bindingOffsets.length - arity, arity);
+    const arity = state._bindings.length - origNumBindings;
+    const bindings = state._bindings.splice(origNumBindings, arity);
+    const offsets = state._bindingOffsets.splice(origNumBindings, arity);
     const matchLength = inputStream.pos - origPos;
     return new NonterminalNode(this.ruleName, bindings, offsets, matchLength);
   } else {

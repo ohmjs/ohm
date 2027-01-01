@@ -1,6 +1,7 @@
 import {InputStream} from './InputStream.js';
 import {IterationNode} from './nodes.js';
 import {MatchResult} from './MatchResult.js';
+import {toV17Cst} from './toV17Cst.js';
 import * as common from './common.js';
 import * as errors from './errors.js';
 import * as util from './util.js';
@@ -519,7 +520,10 @@ Semantics.createSemantics = function (grammar, optSuperSemantics) {
       throw new TypeError('cannot apply Semantics to ' + matchResult.toString());
     }
 
-    const cst = matchResult._cst;
+    let cst = matchResult._cst;
+    if (matchResult._rowBasedIteration) {
+      cst = matchResult._v17Cst || (matchResult._v17Cst = toV17Cst(cst));
+    }
     if (cst.grammar !== grammar) {
       throw new Error(
         "Cannot use a MatchResult from grammar '" +
