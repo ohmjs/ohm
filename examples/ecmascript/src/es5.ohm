@@ -211,7 +211,10 @@ ES5 {
   // NOTE: Applications of this rule *must* appear in a lexical context -- either in the body of a
   // lexical rule, or inside `#()`.
   sc = space* (";" | end)
-     | spacesNoNL (lineTerminator | ~multiLineCommentNoNL multiLineComment | &"}")
+     | spacesNoNL (lineTerminator | ~multiLineCommentNoNL multiLineComment | closeBraceAhead)
+
+  // A separate rule, so that it has an arity of 1 in both v17 and v18.
+  closeBraceAhead = &"}"
 
   // Convenience rules for parsing keyword tokens.
   break = "break" ~identifierPart
