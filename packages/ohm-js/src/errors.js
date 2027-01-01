@@ -278,7 +278,7 @@ export function multipleErrors(errors) {
 
 // ----------------- semantic -----------------
 
-export function missingSemanticAction(ctorName, name, type, stack) {
+export function missingSemanticAction(ctorName, name, type, stack, details) {
   let stackTrace = stack
     .slice(0, -1)
     .map(info => {
@@ -296,8 +296,20 @@ export function missingSemanticAction(ctorName, name, type, stack) {
     ].join('\n');
   }
 
+  let contextInfo = '';
+  if (details && (details.parentRule || details.expression)) {
+    const lines = [];
+    if (details.parentRule) {
+      lines.push(`Parent rule: '${details.parentRule}'`);
+    }
+    if (details.expression) {
+      lines.push(`Expression: ${details.expression}`);
+    }
+    contextInfo = '\n' + lines.join('\n');
+  }
+
   const message = [
-    `Missing semantic action for '${ctorName}' in ${type} '${name}'.${moreInfo}`,
+    `Missing semantic action for '${ctorName}' in ${type} '${name}'.${moreInfo}${contextInfo}`,
     'Action stack (most recent call last):',
     stackTrace,
   ].join('\n');

@@ -29,6 +29,7 @@ export class MatchState {
 
     this.userData = undefined;
     this.doNotMemoize = false;
+    this._rowBasedIteration = false;
 
     this._bindings = [];
     this._bindingOffsets = [];
@@ -365,7 +366,7 @@ export class MatchState {
     if (cst) {
       cst.grammar = this.grammar;
     }
-    return new MatchResult(
+    const result = new MatchResult(
       this.matcher,
       this.input,
       this.startExpr,
@@ -374,6 +375,8 @@ export class MatchState {
       this.rightmostFailurePosition,
       rightmostFailures
     );
+    result._rowBasedIteration = this._rowBasedIteration;
+    return result;
   }
 
   getTrace() {
