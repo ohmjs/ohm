@@ -93,7 +93,14 @@ export class GrammarDecl {
   }
 
   // Creates a Grammar instance, and if it passes the sanity checks, returns it.
-  build({v18 = false} = {}) {
+  //
+  // Options:
+  // - v18: check arity with v18 rules only (used by the Wasm compiler, which
+  //   builds v18 CST nodes natively).
+  // - alsoCheckV18Arity: check arity with v17 rules, then with v18 rules. Used by
+  //   the interpreter's `/v18` layer: the interpreter still needs v17-consistent
+  //   arity to match correctly, but grammars must also be valid under v18 rules.
+  build({v18 = false, alsoCheckV18Arity = false} = {}) {
     const grammar = new Grammar(
       this.name,
       this.ensureSuperGrammar(),
@@ -115,6 +122,9 @@ export class GrammarDecl {
       const {body} = grammar.rules[ruleName];
       try {
         body.assertChoicesHaveUniformArity(ruleName, v18);
+        if (alsoCheckV18Arity && !v18) {
+          body.assertChoicesHaveUniformArity(ruleName, true);
+        }
       } catch (e) {
         grammarErrors.push(e);
       }

@@ -18,7 +18,7 @@ import {_grammar, _grammars} from './main.js';
 import {MatchResult} from './MatchResult.js';
 import {Node} from './nodes.js';
 
-const buildOptions = {eliminateLookaheads: true};
+const buildOptions = {eliminateLookaheads: true, alsoCheckV18Arity: true};
 
 export function grammar(source, optNamespace) {
   return _grammar(source, optNamespace, buildOptions);

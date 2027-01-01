@@ -1,4 +1,5 @@
 import test from 'ava';
+import {grammar as v17Grammar} from '../src/main.js';
 import {grammar} from '../src/v18.js';
 
 const range = node => [node.source.startIdx, node.source.endIdx];
@@ -239,6 +240,36 @@ test('v18 CST: adjacent non-empty repetitions are separate list nodes', t => {
   );
 });
 
+test('v18 grammar rejects alternatives only compatible with v17 arity', t => {
+  // These load under v17 arity rules, but must be rejected under v18 rules.
+  t.throws(() => grammar('G { Start = ("a" "b")* | "c" "d" }'), {
+    message: /inconsistent arity/i,
+  });
+  t.throws(() => grammar('G { Start = &("a" "b") | "c" "d" }'), {
+    message: /inconsistent arity/i,
+  });
+  t.throws(() => grammar('G { Start = "x"? | "y" "z" }'), {
+    message: /inconsistent arity/i,
+  });
+  t.throws(() => grammar('G { Start = Inner\n Inner = ("a" "b")+ | "c" "d" }'), {
+    message: /Inner.*inconsistent arity|inconsistent arity.*Inner/is,
+  });
+
+  // The default (v17) entry point is unchanged.
+  t.notThrows(() => v17Grammar('G { Start = ("a" "b")* | "c" "d" }'));
+});
+
+test('v18 grammar accepts alternatives consistent under v17 and v18 arity', t => {
+  const g = grammar('G { Start = ("c" "d")+ | ("a" "b")+ | ("x" "y")? }');
+  t.true(g.match('abab').succeeded());
+  t.true(g.match('cdcd').succeeded());
+  t.true(g.match('xy').succeeded());
+  t.true(g.match('').succeeded());
+  t.is(g.match('cd').getCstRoot().children.length, 1);
+
+  t.notThrows(() => grammar('G { Start = &"a" "a" | ~"b" "c" }'));
+});
+
 // The current forward-compatibility layer reconstructs v18 nodes from the v17
 // CST and does not yet fully apply v18 arity rules. Keep these cases as
 // expected failures until the interpreter builds the v18 CST natively.
@@ -320,17 +351,9 @@ test.failing('v18 CST: nested repetitions and optionals keep their node kinds', 
 
 test.failing('v18 grammar accepts alternatives using v18 tree arity', t => {
   // An iteration or optional counts as one child in v18, regardless of how
-  // many children its inner expression has.
+  // many children its inner expression has. The interpreter still evaluates
+  // iterations with v17 arity (one binding per column), so these grammars
+  // must also be v17-consistent until it builds list nodes natively.
   t.notThrows(() => grammar('G { Start = ("a" "b")* | "c" }'));
   t.notThrows(() => grammar('G { Start = ("a" "b")? | "c" }'));
-});
-
-test.failing('v18 grammar rejects alternatives only compatible with v17 arity', t => {
-  // These load under v17 arity rules, but must be rejected under v18 rules.
-  t.throws(() => grammar('G { Start = ("a" "b")* | "c" "d" }'), {
-    message: /inconsistent arity/i,
-  });
-  t.throws(() => grammar('G { Start = &("a" "b") | "c" "d" }'), {
-    message: /inconsistent arity/i,
-  });
 });
