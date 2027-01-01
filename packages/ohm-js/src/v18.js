@@ -1,8 +1,12 @@
 /**
- * Forward compatibility layer: provides v18-style API on top of the v17 engine.
+ * v18 compatibility layer: provides the v18-style API on top of the interpreter.
  *
- * Importing this module patches v17 prototypes with v18 methods (isList, isSeq,
- * getCstRoot, etc.) and re-exports the standard ohm-js API. Usage:
+ * When loaded, grammars are built with the `v18` flag, which causes the interpreter
+ * to construct v18 CST nodes (ListNode, OptNode, SeqNode) directly during parsing.
+ * This module adds source information and convenience methods (collect, ifPresent,
+ * unpack, etc.) on top of those nodes.
+ *
+ * Usage:
  *
  *   import { grammar } from 'ohm-js/v18';
  *   const g = grammar('G { greeting = "hello" "world" }');
@@ -16,9 +20,8 @@
 import * as common from './common.js';
 import {_grammar, _grammars} from './main.js';
 import {MatchResult} from './MatchResult.js';
-import {Node} from './nodes.js';
 
-const buildOptions = {eliminateLookaheads: true};
+const buildOptions = {v18: true};
 
 export function grammar(source, optNamespace) {
   return _grammar(source, optNamespace, buildOptions);
@@ -157,16 +160,18 @@ class NonterminalAdapter extends V18Node {
   }
 }
 
-// ===== Direct CST transform =====
+// ===== CST transform =====
 
 /**
- * Build a v18-style CST directly from a v17 MatchResult, without creating
- * a Semantics instance or wrapper objects.
+ * Build a v18-style CST from a MatchResult, adding source information and
+ * convenience methods to the nodes that the interpreter constructed during
+ * parsing. The interpreter has already built the correct v18 node structure
+ * (ListNode, OptNode, SeqNode); this walk only computes source positions.
  *
  * Uses (absStart, baseStart) tracking to compute source positions:
  * - absStart: absolute start index of the node in the input
  * - baseStart: absolute start of the closest nonterminal ancestor (used as
- *   the offset base for iteration/terminal childOffsets)
+ *   the offset base for childOffsets)
  */
 export function getCstRoot(matchResult) {
   if (!matchResult.succeeded()) {
@@ -180,137 +185,42 @@ export function getCstRoot(matchResult) {
 
 function adaptNode(node, absStart, baseStart, input) {
   const absEnd = absStart + node.matchLength;
+  const source = {startIdx: absStart, endIdx: absEnd};
+  const sourceString = input.slice(absStart, absEnd);
 
   if (node.isTerminal()) {
     return new TerminalAdapter(absStart, absEnd, input);
   }
 
   // For nonterminals, childOffsets are relative to their own start (absStart).
-  // For iteration nodes, childOffsets are relative to the enclosing
+  // For all other nodes, childOffsets are relative to the enclosing
   // nonterminal's base (baseStart).
   const base = node.isNonterminal() ? absStart : baseStart;
-  const childEntries = [];
+  const adaptedChildren = [];
   for (let i = 0; i < node.children.length; i++) {
     const child = node.children[i];
     const childAbsStart = base + node.childOffsets[i];
-    const childAbsEnd = childAbsStart + child.matchLength;
     const childBaseStart = child.isNonterminal() ? childAbsStart : base;
-    childEntries.push({
-      node: child,
-      absStart: childAbsStart,
-      absEnd: childAbsEnd,
-      baseStart: childBaseStart,
-    });
+    adaptedChildren.push(adaptNode(child, childAbsStart, childBaseStart, input));
   }
 
-  // Group iteration siblings and adapt
-  const adapted = [];
-  for (const group of groupIterEntries(childEntries)) {
-    if (group.kind === 'node') {
-      const e = group.entry;
-      adapted.push(adaptNode(e.node, e.absStart, e.baseStart, input));
-    } else {
-      adapted.push(wrapIterGroup(group.entries, input));
-    }
+  if (node.isList()) {
+    return new ListNode(adaptedChildren, source, sourceString);
   }
-
+  if (node.isOptional()) {
+    return new OptNode(adaptedChildren[0], source, sourceString);
+  }
+  if (node.isSeq()) {
+    return new SeqNode(adaptedChildren, source, sourceString);
+  }
   return new NonterminalAdapter(
     node.ctorName,
     absStart,
     absEnd,
     input,
     node.matchLength,
-    adapted
+    adaptedChildren
   );
-}
-
-/**
- * Group consecutive iteration node entries that are siblings
- * (same source interval and same child count).
- */
-function groupIterEntries(entries) {
-  const groups = [];
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    if (!e.node.isIteration()) {
-      groups.push({kind: 'node', entry: e});
-      continue;
-    }
-    const siblings = [e];
-    for (let j = i + 1; j < entries.length; j++) {
-      const other = entries[j];
-      if (
-        other.node.isIteration() &&
-        other.absStart === e.absStart &&
-        other.absEnd === e.absEnd &&
-        other.node.children.length === e.node.children.length
-      ) {
-        siblings.push(other);
-        i = j;
-      } else {
-        break;
-      }
-    }
-    groups.push({kind: 'iter', entries: siblings});
-  }
-  return groups;
-}
-
-/**
- * Wrap a group of iteration sibling entries into ListNode/OptNode/SeqNode.
- */
-function wrapIterGroup(siblingEntries, input) {
-  const ref = siblingEntries[0];
-  const source = {startIdx: ref.absStart, endIdx: ref.absEnd};
-  const sourceStr = input.slice(ref.absStart, ref.absEnd);
-
-  if (ref.node.isOptional()) {
-    if (ref.node.children.length === 0) {
-      return new OptNode(undefined, source, sourceStr);
-    }
-    const child =
-      siblingEntries.length === 1
-        ? adaptIterChild(ref, 0, input)
-        : new SeqNode(
-            siblingEntries.map(sib => adaptIterChild(sib, 0, input)),
-            source,
-            sourceStr
-          );
-    return new OptNode(child, source, sourceStr);
-  }
-
-  const numRows = ref.node.children.length;
-
-  if (siblingEntries.length === 1) {
-    const children = [];
-    for (let i = 0; i < numRows; i++) {
-      children.push(adaptIterChild(ref, i, input));
-    }
-    return new ListNode(children, source, sourceStr);
-  }
-
-  // Multi-column: transpose columns to rows of SeqNodes
-  const rows = [];
-  for (let row = 0; row < numRows; row++) {
-    const seqChildren = siblingEntries.map(sib => adaptIterChild(sib, row, input));
-    const rowStart = seqChildren[0].source.startIdx;
-    const rowEnd = seqChildren[seqChildren.length - 1].source.endIdx;
-    const rowSource = {startIdx: rowStart, endIdx: rowEnd};
-    rows.push(new SeqNode(seqChildren, rowSource, input.slice(rowStart, rowEnd)));
-  }
-  return new ListNode(rows, source, sourceStr);
-}
-
-/**
- * Adapt a single child of an iteration node entry.
- */
-function adaptIterChild(iterEntry, childIdx, input) {
-  const iterNode = iterEntry.node;
-  const base = iterEntry.baseStart;
-  const child = iterNode.children[childIdx];
-  const childAbsStart = base + iterNode.childOffsets[childIdx];
-  const childBaseStart = child.isNonterminal() ? childAbsStart : base;
-  return adaptNode(child, childAbsStart, childBaseStart, input);
 }
 
 // ===== Prototype patching =====
@@ -329,7 +239,3 @@ patchProto(MatchResult.prototype, 'use', function (cb) {
   return cb(this);
 });
 patchProto(MatchResult.prototype, 'detach', () => {});
-
-// Node (v17 CST base class)
-patchProto(Node.prototype, 'isList', () => false);
-patchProto(Node.prototype, 'isSeq', () => false);

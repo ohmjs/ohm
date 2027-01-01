@@ -130,10 +130,6 @@ export class Builder {
     if (!(expr instanceof pexprs.PExpr)) {
       expr = this.fromRecipe(expr);
     }
-    // For v18 compatibility, where we don't want a binding for lookahead.
-    if (this.options.eliminateLookaheads) {
-      return new pexprs.Not(new pexprs.Not(expr));
-    }
     return new pexprs.Lookahead(expr);
   }
 
