@@ -23,6 +23,9 @@ export class MatchState {
     this.startExpr = startExpr;
 
     this.grammar = matcher.grammar;
+    // True for grammars built through `ohm-js/v18`: the CST uses v18 nodes and
+    // v18 arity rules (see `pexprs.Iter.prototype.eval`).
+    this.v18 = !!this.grammar._v18Cst;
     this.input = matcher.getInput();
     this.inputStream = new InputStream(this.input);
     this.memoTable = matcher._memoTable;

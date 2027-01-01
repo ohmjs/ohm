@@ -53,7 +53,7 @@ export class Builder {
       gDecl[action](ruleName, formals, body, description, source);
     });
     this.currentRuleName = this.currentDecl = null;
-    return gDecl.build();
+    return gDecl.build({v18Cst: !!this.options.v18Cst});
   }
 
   terminal(x) {

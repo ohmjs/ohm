@@ -18,7 +18,7 @@ import {_grammar, _grammars} from './main.js';
 import {MatchResult} from './MatchResult.js';
 import {Node} from './nodes.js';
 
-const buildOptions = {eliminateLookaheads: true};
+const buildOptions = {eliminateLookaheads: true, v18Cst: true};
 
 export function grammar(source, optNamespace) {
   return _grammar(source, optNamespace, buildOptions);
@@ -160,13 +160,12 @@ class NonterminalAdapter extends V18Node {
 // ===== Direct CST transform =====
 
 /**
- * Build a v18-style CST directly from a v17 MatchResult, without creating
- * a Semantics instance or wrapper objects.
+ * Return the root of the v18-style CST for a successful match.
  *
- * Uses (absStart, baseStart) tracking to compute source positions:
- * - absStart: absolute start index of the node in the input
- * - baseStart: absolute start of the closest nonterminal ancestor (used as
- *   the offset base for iteration/terminal childOffsets)
+ * Grammars built through this module produce v18 nodes while matching, so
+ * this only computes absolute source positions. For other grammars, the v18
+ * shape is reconstructed from the v17 CST, which can't always tell adjacent
+ * iterations apart (see `adaptNode`).
  */
 export function getCstRoot(matchResult) {
   if (!matchResult.succeeded()) {
@@ -175,7 +174,47 @@ export function getCstRoot(matchResult) {
   const {input} = matchResult;
   const root = matchResult._cst;
   const rootStart = matchResult._cstOffset;
+  if (root.grammar && root.grammar._v18Cst) {
+    return adaptV18Node(root, rootStart, rootStart, input);
+  }
   return adaptNode(root, rootStart, rootStart, input);
+}
+
+/**
+ * Adapt a node built by the interpreter in v18 mode.
+ *
+ * - absStart: absolute start index of the node in the input
+ * - baseStart: absolute start of the closest enclosing nonterminal, which
+ *   `childOffsets` of lists, optionals, and sequences are relative to
+ */
+function adaptV18Node(node, absStart, baseStart, input) {
+  const absEnd = absStart + node.matchLength;
+  if (node.isTerminal()) {
+    return new TerminalAdapter(absStart, absEnd, input);
+  }
+  const base = node.isNonterminal() ? absStart : baseStart;
+  const children = node.children.map((child, i) =>
+    adaptV18Node(child, base + node.childOffsets[i], base, input)
+  );
+  const source = {startIdx: absStart, endIdx: absEnd};
+  const sourceString = input.slice(absStart, absEnd);
+  if (node.isNonterminal()) {
+    return new NonterminalAdapter(
+      node.ctorName,
+      absStart,
+      absEnd,
+      input,
+      node.matchLength,
+      children
+    );
+  } else if (node.isList()) {
+    return new ListNode(children, source, sourceString);
+  } else if (node.isOptional()) {
+    return new OptNode(children[0], source, sourceString);
+  } else if (node.isSeq()) {
+    return new SeqNode(children, source, sourceString);
+  }
+  throw new Error(`Unexpected node in v18 CST: ${node.ctorName}`);
 }
 
 function adaptNode(node, absStart, baseStart, input) {

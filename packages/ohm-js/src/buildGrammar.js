@@ -37,7 +37,7 @@ export function buildGrammar(match, namespace, optOhmGrammarForTesting, options)
       decl = builder.newGrammar(grammarName);
       s.child(0) && s.child(0).visit();
       rules.children.map(c => c.visit());
-      const g = decl.build();
+      const g = decl.build({v18Cst: !!builder.options.v18Cst});
       g.source = this.source.trimmed();
       if (namespaceHas(namespace, grammarName)) {
         throw errors.duplicateGrammarDeclaration(g, namespace);
