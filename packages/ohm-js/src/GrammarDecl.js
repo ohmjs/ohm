@@ -100,6 +100,7 @@ export class GrammarDecl {
       this.rules,
       this.defaultStartRule
     );
+    grammar._v18 = v18;
     // Initialize internal props that are inherited from the super grammar.
     grammar._matchStateInitializer = grammar.superGrammar._matchStateInitializer;
     grammar.supportsIncrementalParsing = grammar.superGrammar.supportsIncrementalParsing;

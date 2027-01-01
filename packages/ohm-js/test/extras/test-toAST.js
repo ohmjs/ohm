@@ -3,6 +3,7 @@ import test from 'ava';
 
 import * as ohm from '../../index.mjs';
 import {semanticsForToAST, toAST} from '../../extras/semantics-toAST.js';
+import {grammar as v18Grammar} from '../../src/v18.js';
 
 const g = ohm.grammar(fs.readFileSync('test/data/arithmetic.ohm'));
 
@@ -299,4 +300,9 @@ test('listOf and friends - #394', t => {
     }),
     'nix'
   );
+});
+
+test('listOf with a native v18 CST', t => {
+  const v18GrammarInstance = v18Grammar('G { Exp = ListOf<digit, "+"> }');
+  t.deepEqual(toAST(v18GrammarInstance.match('3+5')), ['3', '5']);
 });

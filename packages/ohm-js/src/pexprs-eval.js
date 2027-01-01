@@ -1,7 +1,14 @@
 import {Trace} from './Trace.js';
 import * as common from './common.js';
 import * as errors from './errors.js';
-import {IterationNode, NonterminalNode, TerminalNode} from './nodes.js';
+import {
+  IterationNode,
+  ListNode,
+  NonterminalNode,
+  OptNode,
+  SeqNode,
+  TerminalNode,
+} from './nodes.js';
 import * as pexprs from './pexprs-main.js';
 import {MAX_CODE_POINT} from './InputStream.js';
 
@@ -116,7 +123,7 @@ pexprs.Seq.prototype.eval = function (state) {
 pexprs.Iter.prototype.eval = function (state) {
   const {inputStream} = state;
   const origPos = inputStream.pos;
-  const arity = this.getArity();
+  const arity = this.expr.getArity(state.grammar._v18);
   const cols = [];
   const colOffsets = [];
   while (cols.length < arity) {
@@ -158,6 +165,39 @@ pexprs.Iter.prototype.eval = function (state) {
     matchLength = endOffset - offset;
   }
   const isOptional = this instanceof pexprs.Opt;
+  if (state.grammar._v18) {
+    const makeRow = rowIdx => {
+      const children = cols.map(col => col[rowIdx]);
+      const childOffsets = colOffsets.map(col => col[rowIdx]);
+      if (arity === 1) {
+        return {node: children[0], offset: childOffsets[0]};
+      }
+      const lastChild = children[children.length - 1];
+      const endOffset = childOffsets[childOffsets.length - 1] + lastChild.matchLength;
+      const rowMatchLength = endOffset - childOffsets[0];
+      const node = new SeqNode(children, childOffsets, rowMatchLength);
+      state._setNodeSource(node, childOffsets[0]);
+      return {node, offset: childOffsets[0]};
+    };
+
+    let node;
+    if (isOptional) {
+      const row = numMatches > 0 ? makeRow(0) : undefined;
+      node = new OptNode(row?.node, row ? [row.offset] : [], matchLength);
+    } else {
+      const rows = [];
+      for (idx = 0; idx < numMatches; idx++) {
+        rows.push(makeRow(idx));
+      }
+      node = new ListNode(
+        rows.map(row => row.node),
+        rows.map(row => row.offset),
+        matchLength
+      );
+    }
+    state.pushBinding(node, origPos, offset);
+    return true;
+  }
   for (idx = 0; idx < cols.length; idx++) {
     state._bindings.push(
       new IterationNode(cols[idx], colOffsets[idx], matchLength, isOptional)
@@ -335,7 +375,7 @@ pexprs.Apply.prototype.evalOnce = function (expr, state) {
   const origPos = inputStream.pos;
 
   if (state.eval(expr)) {
-    const arity = expr.getArity();
+    const arity = expr.getArity(state.grammar._v18);
     const bindings = state._bindings.splice(state._bindings.length - arity, arity);
     const offsets = state._bindingOffsets.splice(state._bindingOffsets.length - arity, arity);
     const matchLength = inputStream.pos - origPos;
