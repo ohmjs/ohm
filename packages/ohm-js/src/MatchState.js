@@ -30,6 +30,10 @@ export class MatchState {
     this.userData = undefined;
     this.doNotMemoize = false;
 
+    // If true, every `*`, `+`, and `?` produces a single binding (see `Iter.prototype.eval`).
+    // Opt-in: may be set by the grammar's `_matchStateInitializer`.
+    this._rowBasedIteration = false;
+
     this._bindings = [];
     this._bindingOffsets = [];
     this._applicationStack = [];
@@ -292,8 +296,9 @@ export class MatchState {
   }
 
   // Evaluate `expr` and return `true` if it succeeded, `false` otherwise. On success, `bindings`
-  // will have `expr.getArity()` more elements than before, and the input stream's position may
-  // have increased. On failure, `bindings` and position will be unchanged.
+  // will have `expr.getArity()` more elements than before -- or `expr.getArity(true)`, if using
+  // row-based iteration -- and the input stream's position may have increased. On failure,
+  // `bindings` and position will be unchanged.
   eval(expr) {
     const {inputStream} = this;
     const origNumBindings = this._bindings.length;

@@ -1,9 +1,19 @@
 import {Trace} from './Trace.js';
 import * as common from './common.js';
 import * as errors from './errors.js';
-import {IterationNode, NonterminalNode, TerminalNode} from './nodes.js';
+import {IterationNode, ListNode, NonterminalNode, SeqNode, TerminalNode} from './nodes.js';
 import * as pexprs from './pexprs-main.js';
 import {MAX_CODE_POINT} from './InputStream.js';
+
+// --------------------------------------------------------------------
+// Private stuff
+// --------------------------------------------------------------------
+
+// Returns the distance from the start of the first node to the end of the last one.
+function spanLength(nodes, offsets) {
+  const last = nodes.length - 1;
+  return last < 0 ? 0 : offsets[last] + nodes[last].matchLength - offsets[0];
+}
 
 // --------------------------------------------------------------------
 // Operations
@@ -17,7 +27,8 @@ import {MAX_CODE_POINT} from './InputStream.js';
 
   The contract of this method is as follows:
   * When the return value is `true`,
-    - the state object will have `expr.getArity()` more bindings than it did before the call.
+    - the state object will have `expr.getArity()` more bindings than it did before the call
+      (or `expr.getArity(true)`, if `state._rowBasedIteration` is true).
   * When the return value is `false`,
     - the state object may have more bindings than it did before the call, and
     - its input stream's position may be anywhere.
@@ -114,6 +125,11 @@ pexprs.Seq.prototype.eval = function (state) {
 };
 
 pexprs.Iter.prototype.eval = function (state) {
+  return state._rowBasedIteration ? this._evalRowBased(state) : this._evalColumnBased(state);
+};
+
+// Produces one IterationNode for each binding in the iterated expression.
+pexprs.Iter.prototype._evalColumnBased = function (state) {
   const {inputStream} = state;
   const origPos = inputStream.pos;
   const arity = this.getArity();
@@ -164,6 +180,47 @@ pexprs.Iter.prototype.eval = function (state) {
     );
     state._bindingOffsets.push(offset);
   }
+  return true;
+};
+
+// Produces a single ListNode, no matter how many bindings the iterated expression has.
+pexprs.Iter.prototype._evalRowBased = function (state) {
+  const {inputStream} = state;
+  const origPos = inputStream.pos;
+  const origNumBindings = state.numBindings();
+  const isOptional = this instanceof pexprs.Opt;
+  const rows = [];
+  const rowOffsets = [];
+
+  let numMatches = 0;
+  let prevPos = origPos;
+  while (numMatches < this.maxNumMatches && state.eval(this.expr)) {
+    // An optional is evaluated at most once, so its operand is allowed to be nullable.
+    if (inputStream.pos === prevPos && !isOptional) {
+      throw errors.kleeneExprHasNullableOperand(this, state._applicationStack);
+    }
+    prevPos = inputStream.pos;
+    numMatches++;
+
+    // Use the actual number of bindings rather than the static arity, because alternatives
+    // inside a lexification operator (`#`) aren't checked for uniform arity.
+    const row = state._bindings.splice(origNumBindings);
+    const offsets = state._bindingOffsets.splice(origNumBindings);
+    if (row.length === 1) {
+      rows.push(row[0]);
+      rowOffsets.push(offsets[0]);
+    } else if (row.length > 1) {
+      rows.push(new SeqNode(row, offsets, spanLength(row, offsets)));
+      rowOffsets.push(offsets[0]);
+    }
+  }
+  if (numMatches < this.minNumMatches) {
+    return false;
+  }
+  state._bindings.push(
+    new ListNode(rows, rowOffsets, spanLength(rows, rowOffsets), isOptional)
+  );
+  state._bindingOffsets.push(rows.length > 0 ? rowOffsets[0] : state.posToOffset(origPos));
   return true;
 };
 
@@ -333,9 +390,12 @@ pexprs.Apply.prototype.reallyEval = function (state) {
 pexprs.Apply.prototype.evalOnce = function (expr, state) {
   const {inputStream} = state;
   const origPos = inputStream.pos;
+  const origNumBindings = state.numBindings();
 
   if (state.eval(expr)) {
-    const arity = expr.getArity();
+    const arity = state._rowBasedIteration
+      ? state.numBindings() - origNumBindings
+      : expr.getArity();
     const bindings = state._bindings.splice(state._bindings.length - arity, arity);
     const offsets = state._bindingOffsets.splice(state._bindingOffsets.length - arity, arity);
     const matchLength = inputStream.pos - origPos;

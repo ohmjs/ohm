@@ -1,5 +1,6 @@
 import test from 'ava';
-import {grammar} from '../src/v18.js';
+import * as ohm from '../index.mjs';
+import {grammar, grammars} from '../src/v18.js';
 
 const range = node => [node.source.startIdx, node.source.endIdx];
 
@@ -9,6 +10,13 @@ function getCst(source, input) {
     throw new Error(`Unexpected match failure for ${JSON.stringify(input)}`);
   }
   return result.getCstRoot();
+}
+
+// Returns a compact description of a CST, including the kind and source range of each node.
+function describe(node) {
+  const [start, end] = range(node);
+  const label = `${node.isTerminal() ? node.sourceString : node.ctorName}@${start}-${end}`;
+  return node.children.length === 0 ? label : [label, ...node.children.map(describe)];
 }
 
 test('v18 CST: repetitions produce list nodes', t => {
@@ -239,13 +247,7 @@ test('v18 CST: adjacent non-empty repetitions are separate list nodes', t => {
   );
 });
 
-// The current forward-compatibility layer reconstructs v18 nodes from the v17
-// CST and does not yet fully apply v18 arity rules. Keep these cases as
-// expected failures until the interpreter builds the v18 CST natively.
-// Remove `.failing` only after confirming that every assertion in the test
-// passes, since `test.failing` accepts any thrown error as the expected failure.
-
-test.failing('v18 CST: adjacent empty repetitions stay separate', t => {
+test('v18 CST: adjacent empty repetitions stay separate', t => {
   const listsRoot = getCst('G { Start = "a"* "b"* }', '');
   t.is(listsRoot.children.length, 2);
   t.true(listsRoot.children[0].isList());
@@ -275,7 +277,7 @@ test.failing('v18 CST: adjacent empty repetitions stay separate', t => {
   t.is(optListRoot.children[1].children.length, 0);
 });
 
-test.failing('v18 CST: nested repetitions and optionals keep their node kinds', t => {
+test('v18 CST: nested repetitions and optionals keep their node kinds', t => {
   const listRoot = getCst('G { Start = ("ab"* "c")+ }', 'cababc');
   t.is(listRoot.children.length, 1);
   const outerList = listRoot.children[0];
@@ -318,14 +320,14 @@ test.failing('v18 CST: nested repetitions and optionals keep their node kinds', 
   t.true(rowWithFullOpt.children[1].isTerminal());
 });
 
-test.failing('v18 grammar accepts alternatives using v18 tree arity', t => {
+test('v18 grammar accepts alternatives using v18 tree arity', t => {
   // An iteration or optional counts as one child in v18, regardless of how
   // many children its inner expression has.
   t.notThrows(() => grammar('G { Start = ("a" "b")* | "c" }'));
   t.notThrows(() => grammar('G { Start = ("a" "b")? | "c" }'));
 });
 
-test.failing('v18 grammar rejects alternatives only compatible with v17 arity', t => {
+test('v18 grammar rejects alternatives only compatible with v17 arity', t => {
   // These load under v17 arity rules, but must be rejected under v18 rules.
   t.throws(() => grammar('G { Start = ("a" "b")* | "c" "d" }'), {
     message: /inconsistent arity/i,
@@ -333,4 +335,189 @@ test.failing('v18 grammar rejects alternatives only compatible with v17 arity', 
   t.throws(() => grammar('G { Start = &("a" "b") | "c" "d" }'), {
     message: /inconsistent arity/i,
   });
+});
+
+test('v18 CST: an optional may contain an empty match', t => {
+  const source = 'G { start = ("a"*)? "b" }';
+  t.deepEqual(describe(getCst(source, 'b')), [
+    'start@0-1',
+    ['_opt@0-0', '_list@0-0'],
+    'b@0-1',
+  ]);
+  t.deepEqual(describe(getCst(source, 'ab')), [
+    'start@0-2',
+    ['_opt@0-1', ['_list@0-1', 'a@0-1']],
+    'b@1-2',
+  ]);
+
+  // There is nothing to bind here, but the optional itself is still a child.
+  t.deepEqual(describe(getCst('G { start = (~"a")? "b" }', 'b')), [
+    'start@0-1',
+    '_opt@0-0',
+    'b@0-1',
+  ]);
+});
+
+test('v18 CST: each row keeps its own bindings', t => {
+  // Alternatives inside `#` are not checked for uniform arity.
+  const root = getCst('G { start = "<" #("a" | "b" "c")* ">" }', '<abca>');
+  t.deepEqual(describe(root), [
+    'start@0-6',
+    '<@0-1',
+    ['_list@1-5', 'a@1-2', ['_seq@2-4', 'b@2-3', 'c@3-4'], 'a@4-5'],
+    '>@5-6',
+  ]);
+});
+
+test('v18 CST: source ranges in nested sequences and empty nodes', t => {
+  const root = getCst('G { Start = "x" ("(" ("a" "b"?)* ")")+ }', ' x ( a b a ) ( ) ');
+  t.deepEqual(describe(root), [
+    'Start@1-16',
+    'x@1-2',
+    [
+      '_list@3-16',
+      [
+        '_seq@3-12',
+        '(@3-4',
+        [
+          '_list@5-10',
+          ['_seq@5-8', 'a@5-6', ['_opt@7-8', 'b@7-8']],
+          ['_seq@9-10', 'a@9-10', '_opt@10-10'],
+        ],
+        ')@11-12',
+      ],
+      ['_seq@13-16', '(@13-14', '_list@14-14', ')@15-16'],
+    ],
+  ]);
+});
+
+test('v18 CST: source ranges in memoized matches', t => {
+  // `pairs` is memoized while trying the first alternative, then reused in the second.
+  const g = grammar(`
+    G {
+      Start = "." (pairs "!" | pairs "?")
+      pairs = ("a".."z" "0".."9"?)+
+    }
+  `);
+  const expected = [
+    'Start@1-8',
+    '.@1-2',
+    [
+      'pairs@3-6',
+      [
+        '_list@3-6',
+        ['_seq@3-5', 'a@3-4', ['_opt@4-5', '1@4-5']],
+        ['_seq@5-6', 'b@5-6', '_opt@6-6'],
+      ],
+    ],
+    '?@7-8',
+  ];
+  t.deepEqual(describe(g.match(' . a1b ?').getCstRoot()), expected);
+
+  // Memoized nodes are also reused -- at a new position -- in an incremental match.
+  const matcher = g.matcher();
+  matcher.setInput('. a1b ?');
+  t.true(matcher.match().succeeded());
+  matcher.replaceInputRange(0, 0, ' ');
+  t.deepEqual(describe(matcher.match().getCstRoot()), expected);
+});
+
+test('v18 CST: source ranges in left-recursive rules', t => {
+  const root = getCst(
+    `G {
+      Exp = Exp "+" num* -- plus
+          | num
+      num = digit
+    }`,
+    ' 1 + 2 3 + '
+  );
+  const num = (d, start) => {
+    const at = `@${start}-${start + 1}`;
+    return ['num' + at, ['digit' + at, d + at]];
+  };
+  t.deepEqual(describe(root), [
+    'Exp@1-10',
+    [
+      'Exp_plus@1-10',
+      [
+        'Exp@1-8',
+        [
+          'Exp_plus@1-8',
+          ['Exp@1-2', num('1', 1)],
+          '+@3-4',
+          ['_list@5-8', num('2', 5), num('3', 7)],
+        ],
+      ],
+      '+@9-10',
+      '_list@10-10',
+    ],
+  ]);
+});
+
+test('v18 CST: works with an inherited match state initializer', t => {
+  const g = grammar('G <: IndentationSensitive { Start = ("x" indent "y"* dedent)+ }', {
+    IndentationSensitive: ohm.ExperimentalIndentationSensitive,
+  });
+  const list = g.match('x\n  y\n  y\nx\n  y').getCstRoot().children[0];
+  t.deepEqual(
+    list.collect((_x, _indent, ys, _dedent) => ys.children.length),
+    [2, 1]
+  );
+});
+
+test('v18 CST: grammars() handles inheritance', t => {
+  const ns = grammars(`
+    A { start = "a"* "b"* }
+    B <: A { start += "c" "d"? }
+  `);
+  t.deepEqual(describe(ns.B.match('').getCstRoot()), ['start@0-0', '_list@0-0', '_list@0-0']);
+  t.deepEqual(describe(ns.B.match('c').getCstRoot()), ['start@0-1', 'c@0-1', '_opt@1-1']);
+});
+
+test('v17 matching is still column-based', t => {
+  const checkColumns = (cst, ctorName) => {
+    t.is(cst.ctorName, ctorName);
+    t.is(cst.children.length, 2);
+    for (const col of cst.children) {
+      t.is(col.ctorName, '_iter');
+      t.true(col.isIteration());
+      t.false(col.isList());
+      t.is(col.children.length, 2);
+      t.true(col.children.every(c => c.isTerminal()));
+    }
+  };
+
+  const g = ohm.grammar('G { start = ("a" "b")* }');
+  checkColumns(g.match('abab')._cst, 'start');
+
+  const optional = ohm.grammar('G { start = ("a" "b")? }').match('ab')._cst;
+  t.deepEqual(
+    optional.children.map(c => [c.ctorName, c.isOptional(), c.children.length]),
+    [
+      ['_iter', true, 1],
+      ['_iter', true, 1],
+    ]
+  );
+
+  // Row-based iteration is not inherited by an ordinary grammar that extends a v18 grammar.
+  const ns = grammars('Base { start = "x" }');
+  const sub = ohm.grammar('Sub <: Base { pairs = ("a" "b")* }', ns);
+  checkColumns(sub.match('abab', 'pairs')._cst, 'pairs');
+
+  // v17 arity rules still apply, too.
+  t.notThrows(() => ohm.grammar('G { start = ("a" "b")* | "c" "d" }'));
+  t.throws(() => ohm.grammar('G { start = ("a" "b")* | "c" }'), {
+    message: /inconsistent arity/i,
+  });
+});
+
+test('v18 CST: unsupported combinations of v17 and v18 APIs throw', t => {
+  const g = grammar('G { start = ("a" "b")* }');
+  t.throws(() => g.createSemantics(), {message: /not yet supported/});
+  t.throws(() => g.extendSemantics(ohm.grammar('G {}').createSemantics()), {
+    message: /not yet supported/,
+  });
+
+  const v17Result = ohm.grammar('G { start = ("a" "b")* }').match('abab');
+  t.throws(() => v17Result.getCstRoot(), {message: /not created with 'ohm-js\/v18'/});
 });

@@ -106,6 +106,14 @@ export class Node {
   isOptional() {
     return false;
   }
+
+  isList() {
+    return false;
+  }
+
+  isSeq() {
+    return false;
+  }
 }
 
 // Terminals
@@ -171,5 +179,51 @@ export class IterationNode extends Node {
 
   isOptional() {
     return this.optional;
+  }
+}
+
+// Row-based iteration
+// -------------------
+// These are the v18-style alternative to IterationNode, and are only produced when
+// `_rowBasedIteration` is enabled in the MatchState. As with IterationNode, `childOffsets`
+// are relative to the start of the closest enclosing nonterminal (NOT the node itself).
+
+// The result of a `*`, `+`, or `?` expression. There is one child per match, which is a
+// SeqNode if the iterated expression produced more than one binding.
+export class ListNode extends Node {
+  constructor(children, childOffsets, matchLength, isOptional) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+    this.optional = isOptional;
+  }
+
+  get ctorName() {
+    return this.optional ? '_opt' : '_list';
+  }
+
+  isList() {
+    return !this.optional;
+  }
+
+  isOptional() {
+    return this.optional;
+  }
+}
+
+// The bindings produced by a single match of an iterated expression.
+export class SeqNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_seq';
+  }
+
+  isSeq() {
+    return true;
   }
 }
