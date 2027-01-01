@@ -1,7 +1,7 @@
 import {Trace} from './Trace.js';
 import * as common from './common.js';
 import * as errors from './errors.js';
-import {IterationNode, NonterminalNode, TerminalNode} from './nodes.js';
+import {IterationNode, NonterminalNode, SequenceNode, TerminalNode} from './nodes.js';
 import * as pexprs from './pexprs-main.js';
 import {MAX_CODE_POINT} from './InputStream.js';
 
@@ -116,6 +116,53 @@ pexprs.Seq.prototype.eval = function (state) {
 pexprs.Iter.prototype.eval = function (state) {
   const {inputStream} = state;
   const origPos = inputStream.pos;
+  const isOptional = this instanceof pexprs.Opt;
+
+  if (state.grammar.v18) {
+    const operandArity = this.expr.getArity(true);
+    const rows = [];
+    const rowOffsets = [];
+    let numMatches = 0;
+    let prevPos = origPos;
+    while (numMatches < this.maxNumMatches && state.eval(this.expr)) {
+      if (inputStream.pos === prevPos) {
+        throw errors.kleeneExprHasNullableOperand(this, state._applicationStack);
+      }
+      prevPos = inputStream.pos;
+      numMatches++;
+      const children = state._bindings.splice(
+        state._bindings.length - operandArity,
+        operandArity
+      );
+      const offsets = state._bindingOffsets.splice(
+        state._bindingOffsets.length - operandArity,
+        operandArity
+      );
+      let row = children.length === 1 ? children[0] : null;
+      const rowOffset = offsets[0];
+      if (!row) {
+        const rowMatchLength =
+          offsets[offsets.length - 1] + children[children.length - 1].matchLength - rowOffset;
+        row = new SequenceNode(children, offsets, rowMatchLength);
+      }
+      rows.push(row);
+      rowOffsets.push(rowOffset);
+    }
+    if (numMatches < this.minNumMatches) {
+      return false;
+    }
+    let offset = state.posToOffset(origPos);
+    let matchLength = 0;
+    if (numMatches > 0) {
+      offset = rowOffsets[0];
+      const lastIdx = rows.length - 1;
+      matchLength = rowOffsets[lastIdx] + rows[lastIdx].matchLength - offset;
+    }
+    state._bindings.push(new IterationNode(rows, rowOffsets, matchLength, isOptional));
+    state._bindingOffsets.push(offset);
+    return true;
+  }
+
   const arity = this.getArity();
   const cols = [];
   const colOffsets = [];
@@ -157,7 +204,6 @@ pexprs.Iter.prototype.eval = function (state) {
     offset = colOffsets[0][0];
     matchLength = endOffset - offset;
   }
-  const isOptional = this instanceof pexprs.Opt;
   for (idx = 0; idx < cols.length; idx++) {
     state._bindings.push(
       new IterationNode(cols[idx], colOffsets[idx], matchLength, isOptional)
@@ -335,7 +381,7 @@ pexprs.Apply.prototype.evalOnce = function (expr, state) {
   const origPos = inputStream.pos;
 
   if (state.eval(expr)) {
-    const arity = expr.getArity();
+    const arity = expr.getArity(state.grammar.v18);
     const bindings = state._bindings.splice(state._bindings.length - arity, arity);
     const offsets = state._bindingOffsets.splice(state._bindingOffsets.length - arity, arity);
     const matchLength = inputStream.pos - origPos;

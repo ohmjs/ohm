@@ -106,6 +106,10 @@ export class Node {
   isOptional() {
     return false;
   }
+
+  isSeq() {
+    return false;
+  }
 }
 
 // Terminals
@@ -148,6 +152,24 @@ export class NonterminalNode extends Node {
 
   isSyntactic() {
     return common.isSyntactic(this.ctorName);
+  }
+}
+
+// Sequences (used in v18 to group the children of one repetition row)
+
+export class SequenceNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_seq';
+  }
+
+  isSeq() {
+    return true;
   }
 }
 

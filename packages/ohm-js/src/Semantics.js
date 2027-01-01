@@ -152,10 +152,60 @@ class Wrapper {
 // recursive. This constructor should not be called directly except from
 // `Semantics.createSemantics`. The normal ways to create a Semantics, given a grammar 'g', are
 // `g.createSemantics()` and `g.extendSemantics(parentSemantics)`.
+const V18_WRAPPER_METHODS = ['collect', 'ifPresent', 'unpack', 'isList', 'isSeq'];
+
+function installV18WrapperMethods(WrapperClass) {
+  Object.defineProperties(WrapperClass.prototype, {
+    isList: {
+      value() {
+        return this._node.isIteration() && !this._node.isOptional();
+      },
+      configurable: true,
+      writable: true,
+    },
+    isSeq: {
+      value() {
+        return this._node.isSeq();
+      },
+      configurable: true,
+      writable: true,
+    },
+    collect: {
+      value(callback) {
+        return this._children().map(child =>
+          child.isSeq() ? child.unpack(callback) : callback(child)
+        );
+      },
+      configurable: true,
+      writable: true,
+    },
+    ifPresent: {
+      value(consume, orElse) {
+        const children = this._children();
+        if (children.length === 0) {
+          return orElse ? orElse() : undefined;
+        }
+        const child = children[0];
+        return child.isSeq() ? child.unpack(consume) : consume(child);
+      },
+      configurable: true,
+      writable: true,
+    },
+    unpack: {
+      value(callback) {
+        return callback(...this._children());
+      },
+      configurable: true,
+      writable: true,
+    },
+  });
+}
+
 export class Semantics {
-  constructor(grammar, superSemantics) {
+  constructor(grammar, superSemantics, isV18 = grammar.v18) {
     const self = this;
     this.grammar = grammar;
+    this.v18 = !!isV18;
     this.checkedActionDicts = false;
 
     // Constructor for wrapper instances, which are passed as the arguments to the semantic actions
@@ -175,8 +225,15 @@ export class Semantics {
       }
     };
 
+    if (this.v18) {
+      installV18WrapperMethods(this.Wrapper);
+    }
+
     this.super = superSemantics;
     if (superSemantics) {
+      if (this.v18 !== superSemantics.v18) {
+        throw new Error('Cannot extend semantics created for a different Ohm version');
+      }
       if (!(grammar.equals(this.super.grammar) || grammar._inheritsFrom(this.super.grammar))) {
         throw new Error(
           "Cannot extend a semantics for grammar '" +
@@ -223,17 +280,18 @@ export class Semantics {
     let name;
 
     for (name in this.operations) {
-      this.operations[name].checkActionDict(this.grammar);
+      this.operations[name].checkActionDict(this.grammar, this.v18);
     }
 
     for (name in this.attributes) {
-      this.attributes[name].checkActionDict(this.grammar);
+      this.attributes[name].checkActionDict(this.grammar, this.v18);
     }
   }
 
   toRecipe(semanticsOnly) {
+    const builtInSuper = this.v18 ? Semantics.V18BuiltInSemantics : Semantics.BuiltInSemantics;
     function hasSuperSemantics(s) {
-      return s.super !== Semantics.BuiltInSemantics._getSemantics();
+      return s.super !== builtInSuper._getSemantics();
     }
 
     let str = '(function(g) {\n';
@@ -331,7 +389,7 @@ export class Semantics {
 
     // The following check is not strictly necessary (it will happen later anyway) but it's better
     // to catch errors early.
-    entry.checkActionDict(this.grammar);
+    entry.checkActionDict(this.grammar, this.v18);
 
     this[typePlural][name] = entry;
 
@@ -423,11 +481,14 @@ export class Semantics {
 
     // The following check is not strictly necessary (it will happen later anyway) but it's better
     // to catch errors early.
-    this[typePlural][name].checkActionDict(this.grammar);
+    this[typePlural][name].checkActionDict(this.grammar, this.v18);
   }
 
   assertNewName(name, type) {
-    if (hasOwnProperty(Wrapper.prototype, name)) {
+    if (
+      hasOwnProperty(Wrapper.prototype, name) ||
+      (this.v18 && V18_WRAPPER_METHODS.includes(name))
+    ) {
       throw new Error('Cannot add ' + type + " '" + name + "': that's a reserved name");
     }
     if (name in this.operations) {
@@ -498,12 +559,12 @@ function newDefaultAction(type, name, doIt) {
 // Semantics instance. When that function is invoked with a CST node as an argument, it returns
 // a wrapper for that node which gives access to the operations and attributes provided by this
 // semantics.
-Semantics.createSemantics = function (grammar, optSuperSemantics) {
+Semantics.createSemantics = function (grammar, optSuperSemantics, isV18 = grammar.v18) {
+  const builtInSemantics = isV18 ? Semantics.V18BuiltInSemantics : Semantics.BuiltInSemantics;
   const s = new Semantics(
     grammar,
-    optSuperSemantics !== undefined
-      ? optSuperSemantics
-      : Semantics.BuiltInSemantics._getSemantics()
+    optSuperSemantics !== undefined ? optSuperSemantics : builtInSemantics._getSemantics(),
+    isV18
   );
 
   // To enable clients to invoke a semantics like a function, return a function that acts as a proxy
@@ -616,8 +677,8 @@ class Operation {
     this.builtInDefault = builtInDefault;
   }
 
-  checkActionDict(grammar) {
-    grammar._checkTopDownActionDict(this.typeName, this.name, this.actionDict);
+  checkActionDict(grammar, v18 = grammar.v18) {
+    grammar._checkTopDownActionDict(this.typeName, this.name, this.actionDict, v18);
   }
 
   // Execute this operation on the CST node associated with `nodeWrapper` in the context of the
