@@ -2,14 +2,14 @@ import test from 'ava';
 import * as fc from 'fast-check';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {grammar as v17Grammar} from 'ohm-js-legacy';
 import {toAST} from 'ohm-js-legacy/extras';
-import {grammar as v18Grammar} from 'ohm-js-legacy/v18';
 
 import {compileAndLoad, scriptRel, legacyGrammarToWasm} from './_helpers.js';
 import {createToAst} from '@ohm-js/to-ast-compat';
 
 const arithmeticSrc = readFileSync(scriptRel('../../ohm-js/test/data/arithmetic.ohm'));
-const arithmetic = v18Grammar(arithmeticSrc.toString());
+const arithmetic = v17Grammar(arithmeticSrc.toString());
 
 // A version of the arithmetic grammar that contains a few more elements:
 // - an optional
@@ -26,7 +26,7 @@ const arithmetic2Src = `
     sign = "-" | "+"
   }
 `;
-const arithmetic2 = v18Grammar(arithmetic2Src);
+const arithmetic2 = v17Grammar(arithmetic2Src);
 
 // Copied from test/extras/test-toAst.js and modified for the new toAST API.
 test('toAST basic', async t => {

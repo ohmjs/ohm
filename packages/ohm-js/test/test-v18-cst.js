@@ -1,5 +1,7 @@
 import test from 'ava';
-import {grammar} from '../src/v18.js';
+import * as ohm from '../index.mjs';
+import {ExperimentalIndentationSensitive as IndentationSensitive} from '../src/main.js';
+import {getCstRoot, grammar} from '../src/v18.js';
 
 const range = node => [node.source.startIdx, node.source.endIdx];
 
@@ -161,7 +163,7 @@ test('v18 CST: positive lookahead does not add a child', t => {
 });
 
 test('v18 CST: source ranges account for implicit whitespace', t => {
-  // This characterizes the legacy preview's source spans. Final ownership of
+  // This characterizes the interpreter's source spans. Final ownership of
   // leading and trailing whitespace for v18 is still being specified in #633.
   const root = getCst('G { Start = "a"* "b"* }', ' a a  b b ');
   t.deepEqual(range(root), [1, 9]);
@@ -239,13 +241,7 @@ test('v18 CST: adjacent non-empty repetitions are separate list nodes', t => {
   );
 });
 
-// The current forward-compatibility layer reconstructs v18 nodes from the v17
-// CST and does not yet fully apply v18 arity rules. Keep these cases as
-// expected failures until the interpreter builds the v18 CST natively.
-// Remove `.failing` only after confirming that every assertion in the test
-// passes, since `test.failing` accepts any thrown error as the expected failure.
-
-test.failing('v18 CST: adjacent empty repetitions stay separate', t => {
+test('v18 CST: adjacent empty repetitions stay separate', t => {
   const listsRoot = getCst('G { Start = "a"* "b"* }', '');
   t.is(listsRoot.children.length, 2);
   t.true(listsRoot.children[0].isList());
@@ -275,7 +271,7 @@ test.failing('v18 CST: adjacent empty repetitions stay separate', t => {
   t.is(optListRoot.children[1].children.length, 0);
 });
 
-test.failing('v18 CST: nested repetitions and optionals keep their node kinds', t => {
+test('v18 CST: nested repetitions and optionals keep their node kinds', t => {
   const listRoot = getCst('G { Start = ("ab"* "c")+ }', 'cababc');
   t.is(listRoot.children.length, 1);
   const outerList = listRoot.children[0];
@@ -318,19 +314,130 @@ test.failing('v18 CST: nested repetitions and optionals keep their node kinds', 
   t.true(rowWithFullOpt.children[1].isTerminal());
 });
 
-test.failing('v18 grammar accepts alternatives using v18 tree arity', t => {
+test('v18 grammar accepts alternatives using v18 tree arity', t => {
   // An iteration or optional counts as one child in v18, regardless of how
   // many children its inner expression has.
   t.notThrows(() => grammar('G { Start = ("a" "b")* | "c" }'));
   t.notThrows(() => grammar('G { Start = ("a" "b")? | "c" }'));
 });
 
-test.failing('v18 grammar rejects alternatives only compatible with v17 arity', t => {
+test('v18 grammar rejects alternatives only compatible with v17 arity', t => {
   // These load under v17 arity rules, but must be rejected under v18 rules.
   t.throws(() => grammar('G { Start = ("a" "b")* | "c" "d" }'), {
     message: /inconsistent arity/i,
   });
   t.throws(() => grammar('G { Start = &("a" "b") | "c" "d" }'), {
     message: /inconsistent arity/i,
+  });
+});
+
+const shape = node =>
+  node.children.length === 0
+    ? `${node.ctorName}:${node.sourceString}`
+    : `${node.ctorName}(${node.children.map(shape).join(' ')})`;
+
+test('v18 CST: positive lookahead failures describe the inner expression', t => {
+  const g = grammar('G { start = &"a" letter }');
+  t.is(g.match('1').shortMessage, 'Line 1, col 1: expected "a"');
+});
+
+test('v18 parameters are checked using v18 arity', t => {
+  const g = grammar('G { start = wrap<("a" "b")*>  wrap<x> = x }');
+  t.is(shape(g.match('ab').getCstRoot()), 'start(wrap(_list(_seq(_terminal:a _terminal:b))))');
+  t.throws(() => grammar('G { start = wrap<&"a"> "a"  wrap<x> = x }'), {
+    message: /&"a" has arity 0, but parameter expressions must have arity 1/,
+  });
+});
+
+test('v18 CST: built-in list rules', t => {
+  const root = getCst('G { Start = ListOf<"a", ","> }', 'a, a');
+  t.is(
+    shape(root),
+    'Start(ListOf(NonemptyListOf(_terminal:a _list(_seq(_terminal:, _terminal:a)))))'
+  );
+});
+
+test('v18 CST: left recursion', t => {
+  const root = getCst('G { Exp = Exp ("+" digit)+ "!" -- plus\n | digit }', '1+2+3!+4!');
+  t.is(root.sourceString, '1+2+3!+4!');
+  const plus = root.children[0];
+  t.is(plus.ctorName, 'Exp_plus');
+  t.is(plus.children.length, 3);
+  t.deepEqual(range(plus.children[1]), [6, 8]);
+  const inner = plus.children[0].children[0];
+  t.deepEqual(
+    inner.children[1].collect((_, d) => d.sourceString),
+    ['2', '3']
+  );
+});
+
+test('v18 CST: reused nodes have correct positions with incremental parsing', t => {
+  const g = grammar('G { Start = Item*  Item = letter+ ("=" digit+)? ";" }');
+  const matcher = g.matcher();
+  matcher.setInput('a=1; bc=23; d;');
+  const before = matcher.match().getCstRoot();
+  const shapeBefore = shape(before);
+
+  matcher.replaceInputRange(0, 1, 'xyz');
+  const input = matcher.getInput();
+  const after = matcher.match().getCstRoot();
+  const fresh = g.match(input).getCstRoot();
+
+  const withRanges = n => [n.ctorName, n.sourceString, range(n), n.children.map(withRanges)];
+  t.deepEqual(withRanges(after), withRanges(fresh));
+  t.is(shape(before), shapeBefore);
+});
+
+test('v18 grammars can be traced', t => {
+  const trace = grammar('G { start = (&"a" "a" "b")* "c"? }').trace('ab');
+  t.true(trace.succeeded);
+  t.is(shape(trace.result.getCstRoot()), 'start(_list(_seq(_terminal:a _terminal:b)) _opt:)');
+});
+
+test('v18 grammars can extend v17 grammars', t => {
+  const Base = ohm.grammar('Base { start = &"a" letter ("b" "c")* }');
+  const g = grammar('G <: Base {}', {Base});
+  t.is(
+    shape(g.match('abc').getCstRoot()),
+    'start(letter(lower(_terminal:a)) _list(_seq(_terminal:b _terminal:c)))'
+  );
+  // ...without affecting the supergrammar.
+  t.is(Base.match('abc')._cst.numChildren(), 4);
+
+  const I = grammar('I <: IndentationSensitive { Start = (indent any dedent)? }', {
+    IndentationSensitive,
+  });
+  t.is(
+    shape(I.match('  x').getCstRoot().children[0].children[0].children[1]),
+    'any(_terminal:x)'
+  );
+});
+
+test('inherited rules are checked using the arity rules of the subgrammar', t => {
+  const message = /inconsistent arity/i;
+  const V17 = ohm.grammar('V17 { start = ("a" "b")* | "c" "d" }');
+  t.throws(() => grammar('G <: V17 {}', {V17}), {message});
+  // It's ok if the offending rule is overridden.
+  t.notThrows(() => grammar('G <: V17 { start := "a" }', {V17}));
+
+  const V18 = grammar('V18 { start = ("a" "b")* | "c" }');
+  t.throws(() => ohm.grammar('G <: V18 {}', {V18}), {message});
+});
+
+test('v18 grammars survive a round trip through a recipe', t => {
+  const g = grammar('G { start = &"a" ("a" "b")* | "c" }');
+  const g2 = ohm.makeRecipe(JSON.parse(g.toRecipe()));
+  t.is(shape(g2.match('ab').getCstRoot()), shape(g.match('ab').getCstRoot()));
+});
+
+test('unsupported combinations of v17 and v18 APIs throw', t => {
+  const message = /Semantics are not supported yet for v18 grammars/;
+  const g = grammar('G { start = "a" }');
+  t.throws(() => g.createSemantics(), {message});
+  t.throws(() => g.extendSemantics(ohm.grammar('G { start = "a" }').createSemantics()), {
+    message,
+  });
+  t.throws(() => getCstRoot(ohm.grammar('G { start = "a" }').match('a')), {
+    message: /requires a grammar that was created with the 'ohm-js\/v18' entry point/,
   });
 });

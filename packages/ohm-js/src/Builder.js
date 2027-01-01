@@ -7,10 +7,9 @@ import * as pexprs from './pexprs.js';
 // --------------------------------------------------------------------
 
 export class Builder {
-  constructor(options) {
+  constructor() {
     this.currentDecl = null;
     this.currentRuleName = null;
-    this.options = options || {};
   }
 
   newGrammar(name) {
@@ -53,7 +52,7 @@ export class Builder {
       gDecl[action](ruleName, formals, body, description, source);
     });
     this.currentRuleName = this.currentDecl = null;
-    return gDecl.build();
+    return gDecl.build({v18: !!(metaInfo && metaInfo.v18)});
   }
 
   terminal(x) {
@@ -129,10 +128,6 @@ export class Builder {
   lookahead(expr) {
     if (!(expr instanceof pexprs.PExpr)) {
       expr = this.fromRecipe(expr);
-    }
-    // For v18 compatibility, where we don't want a binding for lookahead.
-    if (this.options.eliminateLookaheads) {
-      return new pexprs.Not(new pexprs.Not(expr));
     }
     return new pexprs.Lookahead(expr);
   }
