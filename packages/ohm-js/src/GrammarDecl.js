@@ -98,7 +98,8 @@ export class GrammarDecl {
       this.name,
       this.ensureSuperGrammar(),
       this.rules,
-      this.defaultStartRule
+      this.defaultStartRule,
+      v18
     );
     // Initialize internal props that are inherited from the super grammar.
     grammar._matchStateInitializer = grammar.superGrammar._matchStateInitializer;

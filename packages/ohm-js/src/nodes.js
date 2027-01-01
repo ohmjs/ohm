@@ -106,6 +106,14 @@ export class Node {
   isOptional() {
     return false;
   }
+
+  isList() {
+    return false;
+  }
+
+  isSeq() {
+    return false;
+  }
 }
 
 // Terminals
@@ -171,5 +179,88 @@ export class IterationNode extends Node {
 
   isOptional() {
     return this.optional;
+  }
+}
+
+// v18 nodes
+
+export class ListNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_list';
+  }
+
+  isList() {
+    return true;
+  }
+
+  isIteration() {
+    return true;
+  }
+
+  collect(cb) {
+    return this.children.map(child => (child.isSeq() ? child.unpack(cb) : cb(child)));
+  }
+}
+
+export class OptNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_opt';
+  }
+
+  isOptional() {
+    return true;
+  }
+
+  isIteration() {
+    return true;
+  }
+
+  isPresent() {
+    return this.children.length > 0;
+  }
+
+  isEmpty() {
+    return this.children.length === 0;
+  }
+
+  ifPresent(consume, orElse) {
+    const child = this.children[0];
+    if (child) {
+      return child.isSeq() ? child.unpack(consume) : consume(child);
+    }
+    if (orElse) return orElse();
+    return undefined;
+  }
+}
+
+export class SeqNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_seq';
+  }
+
+  isSeq() {
+    return true;
+  }
+
+  unpack(cb) {
+    return cb(...this.children);
   }
 }

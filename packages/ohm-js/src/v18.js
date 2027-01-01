@@ -16,9 +16,15 @@
 import * as common from './common.js';
 import {_grammar, _grammars} from './main.js';
 import {MatchResult} from './MatchResult.js';
-import {Node} from './nodes.js';
+import {
+  IterationNode,
+  ListNode as RuntimeListNode,
+  Node,
+  OptNode as RuntimeOptNode,
+  SeqNode as RuntimeSeqNode,
+} from './nodes.js';
 
-const buildOptions = {eliminateLookaheads: true};
+const buildOptions = {eliminateLookaheads: true, v18: true};
 
 export function grammar(source, optNamespace) {
   return _grammar(source, optNamespace, buildOptions);
@@ -180,9 +186,33 @@ export function getCstRoot(matchResult) {
 
 function adaptNode(node, absStart, baseStart, input) {
   const absEnd = absStart + node.matchLength;
+  const source = {startIdx: absStart, endIdx: absEnd};
+  const sourceString = input.slice(absStart, absEnd);
 
   if (node.isTerminal()) {
     return new TerminalAdapter(absStart, absEnd, input);
+  }
+
+  if (node instanceof RuntimeSeqNode) {
+    const children = node.children.map((child, idx) =>
+      adaptNode(child, baseStart + node.childOffsets[idx], baseStart, input)
+    );
+    return new SeqNode(children, source, sourceString);
+  }
+
+  if (node instanceof RuntimeListNode) {
+    const children = node.children.map((child, idx) =>
+      adaptNode(child, baseStart + node.childOffsets[idx], baseStart, input)
+    );
+    return new ListNode(children, source, sourceString);
+  }
+
+  if (node instanceof RuntimeOptNode) {
+    const child =
+      node.children.length > 0
+        ? adaptNode(node.children[0], baseStart + node.childOffsets[0], baseStart, input)
+        : undefined;
+    return new OptNode(child, source, sourceString);
   }
 
   // For nonterminals, childOffsets are relative to their own start (absStart).
@@ -232,7 +262,7 @@ function groupIterEntries(entries) {
   const groups = [];
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    if (!e.node.isIteration()) {
+    if (!(e.node instanceof IterationNode)) {
       groups.push({kind: 'node', entry: e});
       continue;
     }
@@ -240,7 +270,7 @@ function groupIterEntries(entries) {
     for (let j = i + 1; j < entries.length; j++) {
       const other = entries[j];
       if (
-        other.node.isIteration() &&
+        other.node instanceof IterationNode &&
         other.absStart === e.absStart &&
         other.absEnd === e.absEnd &&
         other.node.children.length === e.node.children.length

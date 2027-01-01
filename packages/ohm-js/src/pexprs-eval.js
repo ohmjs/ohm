@@ -1,7 +1,14 @@
 import {Trace} from './Trace.js';
 import * as common from './common.js';
 import * as errors from './errors.js';
-import {IterationNode, NonterminalNode, TerminalNode} from './nodes.js';
+import {
+  IterationNode,
+  ListNode,
+  NonterminalNode,
+  OptNode,
+  SeqNode,
+  TerminalNode,
+} from './nodes.js';
 import * as pexprs from './pexprs-main.js';
 import {MAX_CODE_POINT} from './InputStream.js';
 
@@ -114,6 +121,10 @@ pexprs.Seq.prototype.eval = function (state) {
 };
 
 pexprs.Iter.prototype.eval = function (state) {
+  if (state.grammar._isV18) {
+    return evalV18Iter(this, state);
+  }
+
   const {inputStream} = state;
   const origPos = inputStream.pos;
   const arity = this.getArity();
@@ -166,6 +177,68 @@ pexprs.Iter.prototype.eval = function (state) {
   }
   return true;
 };
+
+function evalV18Iter(iter, state) {
+  const {inputStream} = state;
+  const origPos = inputStream.pos;
+  const rows = [];
+  const rowOffsets = [];
+
+  let numMatches = 0;
+  let prevPos = origPos;
+  while (numMatches < iter.maxNumMatches) {
+    const bindingsStart = state._bindings.length;
+    const offsetsStart = state._bindingOffsets.length;
+    const rowPos = inputStream.pos;
+    if (!state.eval(iter.expr)) {
+      break;
+    }
+    if (inputStream.pos === prevPos) {
+      throw errors.kleeneExprHasNullableOperand(iter, state._applicationStack);
+    }
+    prevPos = inputStream.pos;
+    numMatches++;
+
+    const rowChildren = state._bindings.splice(bindingsStart);
+    const rowChildOffsets = state._bindingOffsets.splice(offsetsStart);
+    let row;
+    let rowOffset;
+    if (rowChildren.length === 0) {
+      rowOffset = state.posToOffset(rowPos);
+      row = new SeqNode([], [], 0);
+    } else if (rowChildren.length === 1) {
+      row = rowChildren[0];
+      rowOffset = rowChildOffsets[0];
+    } else {
+      rowOffset = rowChildOffsets[0];
+      const lastIdx = rowChildren.length - 1;
+      const endOffset = rowChildOffsets[lastIdx] + rowChildren[lastIdx].matchLength;
+      row = new SeqNode(rowChildren, rowChildOffsets, endOffset - rowOffset);
+    }
+    rows.push(row);
+    rowOffsets.push(rowOffset);
+  }
+
+  if (numMatches < iter.minNumMatches) {
+    return false;
+  }
+
+  let offset = state.posToOffset(origPos);
+  let matchLength = 0;
+  if (rows.length > 0) {
+    const lastIdx = rows.length - 1;
+    offset = rowOffsets[0];
+    matchLength = rowOffsets[lastIdx] + rows[lastIdx].matchLength - offset;
+  }
+
+  const node =
+    iter instanceof pexprs.Opt
+      ? new OptNode(rows, rowOffsets, matchLength)
+      : new ListNode(rows, rowOffsets, matchLength);
+  state._bindings.push(node);
+  state._bindingOffsets.push(offset);
+  return true;
+}
 
 pexprs.Not.prototype.eval = function (state) {
   /*
@@ -335,7 +408,7 @@ pexprs.Apply.prototype.evalOnce = function (expr, state) {
   const origPos = inputStream.pos;
 
   if (state.eval(expr)) {
-    const arity = expr.getArity();
+    const arity = expr.getArity(state.grammar._isV18);
     const bindings = state._bindings.splice(state._bindings.length - arity, arity);
     const offsets = state._bindingOffsets.splice(state._bindingOffsets.length - arity, arity);
     const matchLength = inputStream.pos - origPos;
