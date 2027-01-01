@@ -54,15 +54,18 @@ test('v18 matching builds native optional nodes', t => {
   t.is(absentOpt.children.length, 0);
 });
 
-test('v18 grammar remains compatible with v17 semantics', t => {
+test('v18 grammar semantics receive one child per iteration', t => {
   const g = v18Grammar('G { Start = ("a"* "b")* }');
-  const s = g.createSemantics().addOperation('countRows', {
-    Start(aCol, bCol) {
-      return [aCol.numChildren, bCol.numChildren];
+  const s = g.createSemantics().addOperation('rows', {
+    Start(rows) {
+      return rows.collect((as, b) => [as.numChildren, b.sourceString]);
     },
   });
 
   const result = g.match('aab ab');
   t.true(result.succeeded());
-  t.deepEqual(s(result).countRows(), [2, 2]);
+  t.deepEqual(s(result).rows(), [
+    [2, 'b'],
+    [1, 'b'],
+  ]);
 });

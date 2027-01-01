@@ -106,17 +106,34 @@ export class Node {
   isOptional() {
     return false;
   }
+
+  isList() {
+    return false;
+  }
+
+  isSeq() {
+    return false;
+  }
 }
 
 // Terminals
 
 export class TerminalNode extends Node {
+  constructor(matchLength) {
+    super(matchLength);
+    this.children = [];
+  }
+
   get ctorName() {
     return '_terminal';
   }
 
   isTerminal() {
     return true;
+  }
+
+  isLexical() {
+    return false;
   }
 
   get primitiveValue() {
@@ -151,15 +168,13 @@ export class NonterminalNode extends Node {
   }
 }
 
-// Lists and sequences (row-based iteration, used by v18 matching).
+// Lists, optionals, and sequences (row-based iteration, used by v18 matching).
 
 export class ListNode extends Node {
-  constructor(children, childOffsets, matchLength, isOptional, v17Arity) {
+  constructor(children, childOffsets, matchLength) {
     super(matchLength);
     this.children = children;
     this.childOffsets = childOffsets;
-    this.optional = isOptional;
-    this.v17Arity = v17Arity;
   }
 
   get ctorName() {
@@ -170,8 +185,41 @@ export class ListNode extends Node {
     return true;
   }
 
+  collect(cb) {
+    return this.children.map(c => (c.isSeq() ? c.unpack(cb) : cb(c)));
+  }
+}
+
+export class OptNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_opt';
+  }
+
   isOptional() {
-    return this.optional;
+    return true;
+  }
+
+  isPresent() {
+    return this.children.length > 0;
+  }
+
+  isEmpty() {
+    return this.children.length === 0;
+  }
+
+  ifPresent(consume, orElse) {
+    const child = this.children[0];
+    if (child) {
+      return child.isSeq() ? child.unpack(consume) : consume(child);
+    }
+    if (orElse) return orElse();
+    return undefined;
   }
 }
 
@@ -188,6 +236,10 @@ export class SeqNode extends Node {
 
   isSeq() {
     return true;
+  }
+
+  unpack(cb) {
+    return cb(...this.children);
   }
 }
 

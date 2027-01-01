@@ -8,7 +8,7 @@ import * as pexprs from './pexprs.js';
 // Private stuff
 // --------------------------------------------------------------------
 
-const SPECIAL_ACTION_NAMES = ['_iter', '_terminal', '_nonterminal', '_default'];
+const SPECIAL_ACTION_NAMES = ['_iter', '_seq', '_terminal', '_nonterminal', '_default'];
 
 function getSortedRuleValues(grammar) {
   return Object.keys(grammar.rules)
@@ -45,6 +45,7 @@ export class Grammar {
     }
     this._matchStateInitializer = undefined;
     this.supportsIncrementalParsing = true;
+    this._v18 = false;
   }
 
   matcher() {
@@ -125,7 +126,7 @@ export class Grammar {
       const expected = this._topDownActionArity(k);
       if (actual !== expected) {
         let details;
-        if (k === '_iter' || k === '_nonterminal') {
+        if (k === '_iter' || k === '_seq' || k === '_nonterminal') {
           details =
             `it should use a rest parameter, e.g. \`${k}(...children) {}\`. ` +
             'NOTE: this is new in Ohm v16 — see https://ohmjs.org/d/ati for details.';
@@ -156,7 +157,7 @@ export class Grammar {
     // This is considered to have arity 0, i.e. `((...args) => {}).length` is 0.
     return SPECIAL_ACTION_NAMES.includes(actionName)
       ? 0
-      : this.rules[actionName].body.getArity();
+      : this.rules[actionName].body.getArity(this._v18);
   }
 
   _inheritsFrom(grammar) {
@@ -304,6 +305,9 @@ export class Grammar {
   }
 
   _setUpMatchState(state) {
+    if (this._v18) {
+      state._rowBasedIteration = true;
+    }
     if (this._matchStateInitializer) {
       this._matchStateInitializer(state);
     }

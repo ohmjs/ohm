@@ -62,6 +62,8 @@ test('v18 CST: optionals are present or absent nodes', t => {
   t.is(rootA.children.length, 2);
   const [presentA, absentBC] = rootA.children;
   t.true(presentA.isOptional());
+  t.false(presentA.isList());
+  t.is(presentA.ctorName, '_opt');
   t.true(presentA.isPresent());
   t.false(presentA.isEmpty());
   t.is(presentA.children.length, 1);

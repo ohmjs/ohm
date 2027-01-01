@@ -1,7 +1,14 @@
 import {Trace} from './Trace.js';
 import * as common from './common.js';
 import * as errors from './errors.js';
-import {IterationNode, ListNode, NonterminalNode, SeqNode, TerminalNode} from './nodes.js';
+import {
+  IterationNode,
+  ListNode,
+  NonterminalNode,
+  OptNode,
+  SeqNode,
+  TerminalNode,
+} from './nodes.js';
 import * as pexprs from './pexprs-main.js';
 import {MAX_CODE_POINT} from './InputStream.js';
 
@@ -181,6 +188,7 @@ pexprs.Iter.prototype.evalRowBased = function (state) {
   const isOptional = this instanceof pexprs.Opt;
   const rows = [];
   const rowOffsets = [];
+  const parentRule = state.currentApplication()?.ruleName;
   let numMatches = 0;
   let prevPos = origPos;
 
@@ -202,7 +210,10 @@ pexprs.Iter.prototype.evalRowBased = function (state) {
       const lastChild = children[children.length - 1];
       const rowEnd = childOffsets[childOffsets.length - 1] + lastChild.matchLength;
       const relativeOffsets = childOffsets.map(offset => offset - rowStart);
-      rows.push(new SeqNode(children, relativeOffsets, rowEnd - rowStart));
+      const rowNode = new SeqNode(children, relativeOffsets, rowEnd - rowStart);
+      rowNode._parentRule = parentRule;
+      rowNode._expr = this.expr;
+      rows.push(rowNode);
       rowOffsets.push(rowStart);
     } else if (children.length === 1) {
       rows.push(children[0]);
@@ -223,9 +234,12 @@ pexprs.Iter.prototype.evalRowBased = function (state) {
     matchLength = inputStream.pos - origPos;
   }
 
-  state._bindings.push(
-    new ListNode(rows, rowOffsets, matchLength, isOptional, this.getArity())
-  );
+  const node = isOptional
+    ? new OptNode(rows, rowOffsets, matchLength)
+    : new ListNode(rows, rowOffsets, matchLength);
+  node._parentRule = parentRule;
+  node._expr = this;
+  state._bindings.push(node);
   state._bindingOffsets.push(offset);
   return true;
 };
