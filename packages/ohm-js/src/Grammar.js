@@ -45,6 +45,7 @@ export class Grammar {
     }
     this._matchStateInitializer = undefined;
     this.supportsIncrementalParsing = true;
+    this._v18 = false;
   }
 
   matcher() {

@@ -106,9 +106,6 @@ test('v18 CST: optionals are present or absent nodes', t => {
 });
 
 test('v18 CST: collect, ifPresent, and unpack support trailing arguments', t => {
-  // Issue #633 promises that callbacks may ignore trailing arguments. Note
-  // that the current Wasm runtime enforces exact callback arity, so that
-  // divergence needs to be resolved before sharing this suite across engines.
   const listRoot = getCst('G { Start = ("a" "b")* }', 'abab');
   const list = listRoot.children[0];
   t.deepEqual(
@@ -161,8 +158,8 @@ test('v18 CST: positive lookahead does not add a child', t => {
 });
 
 test('v18 CST: source ranges account for implicit whitespace', t => {
-  // This characterizes the legacy preview's source spans. Final ownership of
-  // leading and trailing whitespace for v18 is still being specified in #633.
+  // Final ownership of leading and trailing whitespace for v18 is still being
+  // specified in #633.
   const root = getCst('G { Start = "a"* "b"* }', ' a a  b b ');
   t.deepEqual(range(root), [1, 9]);
   t.is(root.sourceString, 'a a  b b');
@@ -239,13 +236,7 @@ test('v18 CST: adjacent non-empty repetitions are separate list nodes', t => {
   );
 });
 
-// The current forward-compatibility layer reconstructs v18 nodes from the v17
-// CST and does not yet fully apply v18 arity rules. Keep these cases as
-// expected failures until the interpreter builds the v18 CST natively.
-// Remove `.failing` only after confirming that every assertion in the test
-// passes, since `test.failing` accepts any thrown error as the expected failure.
-
-test.failing('v18 CST: adjacent empty repetitions stay separate', t => {
+test('v18 CST: adjacent empty repetitions stay separate', t => {
   const listsRoot = getCst('G { Start = "a"* "b"* }', '');
   t.is(listsRoot.children.length, 2);
   t.true(listsRoot.children[0].isList());
@@ -275,7 +266,7 @@ test.failing('v18 CST: adjacent empty repetitions stay separate', t => {
   t.is(optListRoot.children[1].children.length, 0);
 });
 
-test.failing('v18 CST: nested repetitions and optionals keep their node kinds', t => {
+test('v18 CST: nested repetitions and optionals keep their node kinds', t => {
   const listRoot = getCst('G { Start = ("ab"* "c")+ }', 'cababc');
   t.is(listRoot.children.length, 1);
   const outerList = listRoot.children[0];
@@ -318,14 +309,14 @@ test.failing('v18 CST: nested repetitions and optionals keep their node kinds', 
   t.true(rowWithFullOpt.children[1].isTerminal());
 });
 
-test.failing('v18 grammar accepts alternatives using v18 tree arity', t => {
+test('v18 grammar accepts alternatives using v18 tree arity', t => {
   // An iteration or optional counts as one child in v18, regardless of how
   // many children its inner expression has.
   t.notThrows(() => grammar('G { Start = ("a" "b")* | "c" }'));
   t.notThrows(() => grammar('G { Start = ("a" "b")? | "c" }'));
 });
 
-test.failing('v18 grammar rejects alternatives only compatible with v17 arity', t => {
+test('v18 grammar rejects alternatives only compatible with v17 arity', t => {
   // These load under v17 arity rules, but must be rejected under v18 rules.
   t.throws(() => grammar('G { Start = ("a" "b")* | "c" "d" }'), {
     message: /inconsistent arity/i,

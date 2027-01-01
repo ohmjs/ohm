@@ -103,6 +103,7 @@ export class GrammarDecl {
     // Initialize internal props that are inherited from the super grammar.
     grammar._matchStateInitializer = grammar.superGrammar._matchStateInitializer;
     grammar.supportsIncrementalParsing = grammar.superGrammar.supportsIncrementalParsing;
+    grammar._v18 = v18;
 
     // TODO: change the pexpr.prototype.assert... methods to make them add
     // exceptions to an array that's provided as an arg. Then we'll be able to

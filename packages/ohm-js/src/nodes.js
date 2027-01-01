@@ -106,6 +106,14 @@ export class Node {
   isOptional() {
     return false;
   }
+
+  isList() {
+    return false;
+  }
+
+  isSeq() {
+    return false;
+  }
 }
 
 // Terminals
@@ -171,5 +179,55 @@ export class IterationNode extends Node {
 
   isOptional() {
     return this.optional;
+  }
+}
+
+// v18 CST nodes
+
+export class ListNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_list';
+  }
+
+  isList() {
+    return true;
+  }
+}
+
+export class OptNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_opt';
+  }
+
+  isOptional() {
+    return true;
+  }
+}
+
+export class SeqNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_seq';
+  }
+
+  isSeq() {
+    return true;
   }
 }

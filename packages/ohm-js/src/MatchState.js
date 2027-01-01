@@ -46,6 +46,10 @@ export class MatchState {
     }
   }
 
+  get v18() {
+    return this.grammar._v18;
+  }
+
   posToOffset(pos) {
     return pos - this._posStack[this._posStack.length - 1];
   }

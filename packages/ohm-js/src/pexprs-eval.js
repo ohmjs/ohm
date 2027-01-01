@@ -1,7 +1,14 @@
 import {Trace} from './Trace.js';
 import * as common from './common.js';
 import * as errors from './errors.js';
-import {IterationNode, NonterminalNode, TerminalNode} from './nodes.js';
+import {
+  IterationNode,
+  ListNode,
+  NonterminalNode,
+  OptNode,
+  SeqNode,
+  TerminalNode,
+} from './nodes.js';
 import * as pexprs from './pexprs-main.js';
 import {MAX_CODE_POINT} from './InputStream.js';
 
@@ -114,6 +121,9 @@ pexprs.Seq.prototype.eval = function (state) {
 };
 
 pexprs.Iter.prototype.eval = function (state) {
+  if (state.v18) {
+    return this.evalV18(state);
+  }
   const {inputStream} = state;
   const origPos = inputStream.pos;
   const arity = this.getArity();
@@ -167,6 +177,86 @@ pexprs.Iter.prototype.eval = function (state) {
   return true;
 };
 
+// In v18, an iteration expression produces a single CST node: a ListNode for
+// `*` and `+`, or an OptNode for `?`. Each match of the inner expression produces
+// one child of the list (or the optional's single child). When the inner expression
+// has arity > 1, the row's bindings are wrapped in a SeqNode.
+pexprs.Iter.prototype.evalV18 = function (state) {
+  const {inputStream} = state;
+  const origPos = inputStream.pos;
+  const innerArity = this.expr.getArity(true);
+
+  const rows = [];
+  let numMatches = 0;
+  let prevPos = origPos;
+  while (numMatches < this.maxNumMatches && state.eval(this.expr)) {
+    if (inputStream.pos === prevPos) {
+      throw errors.kleeneExprHasNullableOperand(this, state._applicationStack);
+    }
+    prevPos = inputStream.pos;
+    numMatches++;
+    const nodes = state._bindings.splice(state._bindings.length - innerArity, innerArity);
+    const offsets = state._bindingOffsets.splice(
+      state._bindingOffsets.length - innerArity,
+      innerArity
+    );
+    rows.push({nodes, offsets});
+  }
+  if (numMatches < this.minNumMatches) {
+    return false;
+  }
+
+  let offset = state.posToOffset(origPos);
+  let matchLength = 0;
+  if (numMatches > 0) {
+    const lastRow = rows[rows.length - 1];
+    const lastNode = lastRow.nodes[lastRow.nodes.length - 1];
+    const lastOffset = lastRow.offsets[lastRow.offsets.length - 1];
+    const endOffset = lastOffset + lastNode.matchLength;
+    offset = rows[0].offsets[0];
+    matchLength = endOffset - offset;
+  }
+
+  // Build the child node for a single row, wrapping in a SeqNode when the
+  // inner expression has arity > 1.
+  const buildRowChild = row => {
+    if (innerArity === 1) {
+      return {node: row.nodes[0], offset: row.offsets[0]};
+    }
+    const firstOffset = row.offsets[0];
+    const lastOffset = row.offsets[row.offsets.length - 1];
+    const lastNode = row.nodes[row.nodes.length - 1];
+    const rowMatchLength = lastOffset + lastNode.matchLength - firstOffset;
+    return {
+      node: new SeqNode(row.nodes, row.offsets, rowMatchLength),
+      offset: firstOffset,
+    };
+  };
+
+  if (this instanceof pexprs.Opt) {
+    const children = [];
+    const childOffsets = [];
+    if (numMatches > 0) {
+      const {node, offset: childOffset} = buildRowChild(rows[0]);
+      children.push(node);
+      childOffsets.push(childOffset);
+    }
+    state._bindings.push(new OptNode(children, childOffsets, matchLength));
+    state._bindingOffsets.push(offset);
+  } else {
+    const children = [];
+    const childOffsets = [];
+    for (const row of rows) {
+      const {node, offset: childOffset} = buildRowChild(row);
+      children.push(node);
+      childOffsets.push(childOffset);
+    }
+    state._bindings.push(new ListNode(children, childOffsets, matchLength));
+    state._bindingOffsets.push(offset);
+  }
+  return true;
+};
+
 pexprs.Not.prototype.eval = function (state) {
   /*
     TODO:
@@ -196,8 +286,13 @@ pexprs.Not.prototype.eval = function (state) {
 pexprs.Lookahead.prototype.eval = function (state) {
   const {inputStream} = state;
   const origPos = inputStream.pos;
+  const origNumBindings = state._bindings.length;
   if (state.eval(this.expr)) {
     inputStream.pos = origPos;
+    if (state.v18) {
+      // In v18, positive lookahead does not add a child to the CST.
+      state.truncateBindings(origNumBindings);
+    }
     return true;
   } else {
     return false;
@@ -335,7 +430,7 @@ pexprs.Apply.prototype.evalOnce = function (expr, state) {
   const origPos = inputStream.pos;
 
   if (state.eval(expr)) {
-    const arity = expr.getArity();
+    const arity = expr.getArity(state.v18);
     const bindings = state._bindings.splice(state._bindings.length - arity, arity);
     const offsets = state._bindingOffsets.splice(state._bindingOffsets.length - arity, arity);
     const matchLength = inputStream.pos - origPos;
