@@ -17,6 +17,24 @@ util.awaitBuiltInRules(builtInRules => {
 
 const applySpaces = new pexprs.Apply('spaces');
 
+function cloneV18Node(node, delta, clones = new Map()) {
+  if (clones.has(node)) {
+    return clones.get(node);
+  }
+  const clone = Object.assign(Object.create(Object.getPrototypeOf(node)), node);
+  clones.set(node, clone);
+  if (node.source) {
+    clone.source = {
+      startIdx: node.source.startIdx + delta,
+      endIdx: node.source.endIdx + delta,
+    };
+  }
+  if (node.children) {
+    clone.children = node.children.map(child => cloneV18Node(child, delta, clones));
+  }
+  return clone;
+}
+
 export class MatchState {
   constructor(matcher, startExpr, optPositionToRecordFailures) {
     this.matcher = matcher;
@@ -121,9 +139,20 @@ export class MatchState {
     }
   }
 
-  pushBinding(node, origPos) {
+  _setNodeSource(node, offset) {
+    if (this.grammar._v18) {
+      const startIdx = this._posStack[this._posStack.length - 1] + offset;
+      const endIdx = startIdx + node.matchLength;
+      node.source = {startIdx, endIdx};
+      node.sourceString = this.input.slice(startIdx, endIdx);
+    }
+  }
+
+  pushBinding(node, origPos, optOffset) {
+    const offset = optOffset === undefined ? this.posToOffset(origPos) : optOffset;
+    this._setNodeSource(node, offset);
     this._bindings.push(node);
-    this._bindingOffsets.push(this.posToOffset(origPos));
+    this._bindingOffsets.push(offset);
   }
 
   popBinding() {
@@ -285,7 +314,11 @@ export class MatchState {
 
     if (memoRec.value) {
       this.inputStream.pos += memoRec.matchLength;
-      this.pushBinding(memoRec.value, origPos);
+      let {value} = memoRec;
+      if (this.grammar._v18 && value.source && value.source.startIdx !== origPos) {
+        value = cloneV18Node(value, origPos - value.source.startIdx);
+      }
+      this.pushBinding(value, origPos);
       return true;
     }
     return false;

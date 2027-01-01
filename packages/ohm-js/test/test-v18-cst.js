@@ -26,6 +26,8 @@ test('v18 CST: repetitions produce list nodes', t => {
     ['a', 'a']
   );
   t.true(aList.children.every(c => c.isTerminal()));
+  t.deepEqual(aList.children[0].children, []);
+  t.false(aList.children[0].isLexical());
 
   t.true(bcList.isList());
   t.is(bcList.ctorName, '_list');
@@ -239,13 +241,7 @@ test('v18 CST: adjacent non-empty repetitions are separate list nodes', t => {
   );
 });
 
-// The current forward-compatibility layer reconstructs v18 nodes from the v17
-// CST and does not yet fully apply v18 arity rules. Keep these cases as
-// expected failures until the interpreter builds the v18 CST natively.
-// Remove `.failing` only after confirming that every assertion in the test
-// passes, since `test.failing` accepts any thrown error as the expected failure.
-
-test.failing('v18 CST: adjacent empty repetitions stay separate', t => {
+test('v18 CST: adjacent empty repetitions stay separate', t => {
   const listsRoot = getCst('G { Start = "a"* "b"* }', '');
   t.is(listsRoot.children.length, 2);
   t.true(listsRoot.children[0].isList());
@@ -275,7 +271,7 @@ test.failing('v18 CST: adjacent empty repetitions stay separate', t => {
   t.is(optListRoot.children[1].children.length, 0);
 });
 
-test.failing('v18 CST: nested repetitions and optionals keep their node kinds', t => {
+test('v18 CST: nested repetitions and optionals keep their node kinds', t => {
   const listRoot = getCst('G { Start = ("ab"* "c")+ }', 'cababc');
   t.is(listRoot.children.length, 1);
   const outerList = listRoot.children[0];
@@ -318,14 +314,14 @@ test.failing('v18 CST: nested repetitions and optionals keep their node kinds', 
   t.true(rowWithFullOpt.children[1].isTerminal());
 });
 
-test.failing('v18 grammar accepts alternatives using v18 tree arity', t => {
+test('v18 grammar accepts alternatives using v18 tree arity', t => {
   // An iteration or optional counts as one child in v18, regardless of how
   // many children its inner expression has.
   t.notThrows(() => grammar('G { Start = ("a" "b")* | "c" }'));
   t.notThrows(() => grammar('G { Start = ("a" "b")? | "c" }'));
 });
 
-test.failing('v18 grammar rejects alternatives only compatible with v17 arity', t => {
+test('v18 grammar rejects alternatives only compatible with v17 arity', t => {
   // These load under v17 arity rules, but must be rejected under v18 rules.
   t.throws(() => grammar('G { Start = ("a" "b")* | "c" "d" }'), {
     message: /inconsistent arity/i,
@@ -333,4 +329,29 @@ test.failing('v18 grammar rejects alternatives only compatible with v17 arity', 
   t.throws(() => grammar('G { Start = &("a" "b") | "c" "d" }'), {
     message: /inconsistent arity/i,
   });
+});
+
+test('v18 CST root is the native interpreter node', t => {
+  const result = grammar('G { Start = "a"* }').match('aa');
+  t.is(result.getCstRoot(), result._cst);
+  t.true(result._cst.children[0].isList());
+});
+
+test('v18 CST source ranges survive incremental memoization', t => {
+  const g = grammar('G { Start = "x"? letter+ }');
+  const matcher = g.matcher();
+  matcher.setInput('a');
+  const first = matcher.match().getCstRoot();
+
+  matcher.replaceInputRange(0, 0, 'x');
+  const second = matcher.match().getCstRoot();
+
+  t.deepEqual(range(second), [0, 2]);
+  t.deepEqual(range(second.children[1]), [1, 2]);
+  t.deepEqual(range(second.children[1].children[0]), [1, 2]);
+  t.deepEqual(range(second.children[1].children[0].children[0]), [1, 2]);
+  t.deepEqual(range(first), [0, 1]);
+  t.deepEqual(range(first.children[1]), [0, 1]);
+  t.deepEqual(range(first.children[1].children[0]), [0, 1]);
+  t.deepEqual(range(first.children[1].children[0].children[0]), [0, 1]);
 });

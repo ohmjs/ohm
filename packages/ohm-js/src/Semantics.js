@@ -111,6 +111,14 @@ class Wrapper {
     return this._node.isOptional();
   }
 
+  isList() {
+    return this._node.isList();
+  }
+
+  isSeq() {
+    return this._node.isSeq();
+  }
+
   // Create a new _iter wrapper in the same semantics as this wrapper.
   iteration(optChildWrappers) {
     const childWrappers = optChildWrappers || [];
@@ -130,7 +138,7 @@ class Wrapper {
 
   // Returns the name of grammar rule that created this CST node.
   get ctorName() {
-    return this._node.ctorName;
+    return this.isIteration() ? '_iter' : this._node.ctorName;
   }
 
   // Returns the number of children of this CST node.
@@ -627,7 +635,7 @@ class Operation {
       // Look for a semantic action whose name matches the node's constructor name, which is either
       // the name of a rule in the grammar, or '_terminal' (for a terminal node), or '_iter' (for an
       // iteration node).
-      const {ctorName} = nodeWrapper._node;
+      const {ctorName} = nodeWrapper;
       let actionFn = this.actionDict[ctorName];
       if (actionFn) {
         globalActionStack.push([this, ctorName]);

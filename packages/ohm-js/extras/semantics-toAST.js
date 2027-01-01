@@ -7,6 +7,11 @@ function handleEmptyListOf() {
 }
 
 function handleNonemptyListOf(first, sep, rest) {
+  if (rest === undefined && sep.isList()) {
+    return [first.toAST(this.args.mapping)].concat(
+      sep.children.map(row => row.children[1].toAST(this.args.mapping))
+    );
+  }
   return [first.toAST(this.args.mapping)].concat(rest.toAST(this.args.mapping));
 }
 
