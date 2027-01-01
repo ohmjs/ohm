@@ -46,6 +46,10 @@ pexprs.Not.prototype.getArity = function (v18 = false) {
   return 0;
 };
 
-pexprs.Lookahead.prototype.getArity = pexprs.Lex.prototype.getArity = function (v18 = false) {
+pexprs.Lookahead.prototype.getArity = function (v18 = false) {
+  return v18 ? 0 : this.expr.getArity(v18);
+};
+
+pexprs.Lex.prototype.getArity = function (v18 = false) {
   return this.expr.getArity(v18);
 };

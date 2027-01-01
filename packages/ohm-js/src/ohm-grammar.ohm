@@ -68,7 +68,10 @@ Ohm {
     = (~")" any)*
 
   caseName
-    = "--" (~"\n" space)* name (~"\n" space)* ("\n" | &"}")
+    = "--" (~"\n" space)* name (~"\n" space)* ("\n" | closeBraceAhead)
+
+  // A separate rule, so that it has an arity of 1 in both v17 and v18.
+  closeBraceAhead = &"}"
 
   name  (a name)
     = nameFirst nameRest*
