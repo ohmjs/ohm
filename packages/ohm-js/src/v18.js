@@ -18,14 +18,28 @@ import {_grammar, _grammars} from './main.js';
 import {MatchResult} from './MatchResult.js';
 import {Node} from './nodes.js';
 
-const buildOptions = {eliminateLookaheads: true};
+const buildOptions = {eliminateLookaheads: true, v18: true};
+
+function enableRowBased(g) {
+  const prev = g._matchStateInitializer;
+  g._matchStateInitializer = state => {
+    if (prev) prev(state);
+    state._rowBasedIteration = true;
+  };
+}
 
 export function grammar(source, optNamespace) {
-  return _grammar(source, optNamespace, buildOptions);
+  const g = _grammar(source, optNamespace, buildOptions);
+  enableRowBased(g);
+  return g;
 }
 
 export function grammars(source, optNamespace) {
-  return _grammars(source, optNamespace, buildOptions);
+  const ns = _grammars(source, optNamespace, buildOptions);
+  for (const name of Object.keys(ns)) {
+    enableRowBased(ns[name]);
+  }
+  return ns;
 }
 
 // ===== v18 CST node base and types =====
@@ -185,8 +199,16 @@ function adaptNode(node, absStart, baseStart, input) {
     return new TerminalAdapter(absStart, absEnd, input);
   }
 
+  if (node.isList()) {
+    return adaptListNode(node, absStart, baseStart, input);
+  }
+
+  if (node.isSeq()) {
+    return adaptSeqNode(node, absStart, baseStart, input);
+  }
+
   // For nonterminals, childOffsets are relative to their own start (absStart).
-  // For iteration nodes, childOffsets are relative to the enclosing
+  // For v17 iteration nodes, childOffsets are relative to the enclosing
   // nonterminal's base (baseStart).
   const base = node.isNonterminal() ? absStart : baseStart;
   const childEntries = [];
@@ -225,6 +247,53 @@ function adaptNode(node, absStart, baseStart, input) {
 }
 
 /**
+ * Adapt a native ListNode (or optional) produced by row-based iteration.
+ * Its childOffsets are relative to the enclosing nonterminal's start.
+ */
+function adaptListNode(node, absStart, baseStart, input) {
+  const absEnd = absStart + node.matchLength;
+  const source = {startIdx: absStart, endIdx: absEnd};
+  const sourceStr = input.slice(absStart, absEnd);
+
+  const adaptedChildren = [];
+  for (let i = 0; i < node.children.length; i++) {
+    const child = node.children[i];
+    const childAbsStart = baseStart + node.childOffsets[i];
+    const childBaseStart = child.isNonterminal() ? childAbsStart : baseStart;
+    adaptedChildren.push(adaptNode(child, childAbsStart, childBaseStart, input));
+  }
+
+  if (node.isOptional()) {
+    if (adaptedChildren.length === 0) {
+      return new OptNode(undefined, source, sourceStr);
+    }
+    return new OptNode(adaptedChildren[0], source, sourceStr);
+  }
+  return new ListNode(adaptedChildren, source, sourceStr);
+}
+
+/**
+ * Adapt a native SeqNode produced by row-based iteration. Its childOffsets
+ * are relative to its own start.
+ */
+function adaptSeqNode(node, absStart, baseStart, input) {
+  const absEnd = absStart + node.matchLength;
+  const source = {startIdx: absStart, endIdx: absEnd};
+  const sourceStr = input.slice(absStart, absEnd);
+
+  const adaptedChildren = [];
+  for (let i = 0; i < node.children.length; i++) {
+    const child = node.children[i];
+    const childAbsStart = absStart + node.childOffsets[i];
+    const childBaseStart = child.isNonterminal() ? childAbsStart : baseStart;
+    adaptedChildren.push(adaptNode(child, childAbsStart, childBaseStart, input));
+  }
+
+  return new SeqNode(adaptedChildren, source, sourceStr);
+}
+
+/**
+ * Retained fallback for adapting v17 column-based iteration nodes.
  * Group consecutive iteration node entries that are siblings
  * (same source interval and same child count).
  */
