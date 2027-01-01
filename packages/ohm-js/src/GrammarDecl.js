@@ -95,12 +95,12 @@ export class GrammarDecl {
   // Creates a Grammar instance, and if it passes the sanity checks, returns it.
   //
   // Options:
-  // - v18: check arity with v18 rules only (used by the Wasm compiler, which
-  //   builds v18 CST nodes natively).
-  // - alsoCheckV18Arity: check arity with v17 rules, then with v18 rules. Used by
-  //   the interpreter's `/v18` layer: the interpreter still needs v17-consistent
-  //   arity to match correctly, but grammars must also be valid under v18 rules.
-  build({v18 = false, alsoCheckV18Arity = false} = {}) {
+  // - v18: check arity with v18 rules (used by the Wasm compiler, which builds
+  //   v18 CST nodes natively).
+  // - v18Cst: check arity with v18 rules, and have the interpreter build v18
+  //   CST nodes when matching this grammar. Used by `ohm-js/v18`.
+  build({v18 = false, v18Cst = false} = {}) {
+    const useV18Arity = v18 || v18Cst;
     const grammar = new Grammar(
       this.name,
       this.ensureSuperGrammar(),
@@ -121,10 +121,7 @@ export class GrammarDecl {
     Object.keys(grammar.rules).forEach(ruleName => {
       const {body} = grammar.rules[ruleName];
       try {
-        body.assertChoicesHaveUniformArity(ruleName, v18);
-        if (alsoCheckV18Arity && !v18) {
-          body.assertChoicesHaveUniformArity(ruleName, true);
-        }
+        body.assertChoicesHaveUniformArity(ruleName, useV18Arity);
       } catch (e) {
         grammarErrors.push(e);
       }
@@ -151,6 +148,10 @@ export class GrammarDecl {
     }
     if (this.source) {
       grammar.source = this.source;
+    }
+    if (v18Cst) {
+      grammar._v18Cst = true;
+      grammar._v17ArityError = findV17ArityError(grammar);
     }
 
     return grammar;
@@ -188,4 +189,23 @@ export class GrammarDecl {
     this.installOverriddenOrExtendedRule(name, formals, body, source);
     return this;
   }
+}
+
+// Semantics for a grammar built with the `v18Cst` option run on a v17-style
+// CST (see `toV17Cst`), which only has a consistent shape if the grammar's
+// alternations also have uniform arity under v17 rules. Returns the first
+// error found, or undefined.
+function findV17ArityError(grammar) {
+  const {superGrammar} = grammar;
+  if (superGrammar && superGrammar._v17ArityError) {
+    return superGrammar._v17ArityError;
+  }
+  for (const ruleName of Object.keys(grammar.rules)) {
+    try {
+      grammar.rules[ruleName].body.assertChoicesHaveUniformArity(ruleName, false);
+    } catch (e) {
+      return e;
+    }
+  }
+  return undefined;
 }

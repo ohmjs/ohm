@@ -4,6 +4,7 @@ import {MatchResult} from './MatchResult.js';
 import * as common from './common.js';
 import * as errors from './errors.js';
 import * as util from './util.js';
+import {toV17Cst} from './toV17Cst.js';
 
 // --------------------------------------------------------------------
 // Private stuff
@@ -499,6 +500,15 @@ function newDefaultAction(type, name, doIt) {
 // a wrapper for that node which gives access to the operations and attributes provided by this
 // semantics.
 Semantics.createSemantics = function (grammar, optSuperSemantics) {
+  // Semantics for grammars built through `ohm-js/v18` run on a v17-style CST,
+  // which requires the grammar to have uniform arity under v17 rules.
+  if (grammar._v17ArityError) {
+    throw new Error(
+      `Cannot create a semantics for grammar '${grammar.name}': ` +
+        'it is only valid under v18 arity rules, which semantic actions do not support yet.\n' +
+        grammar._v17ArityError.message
+    );
+  }
   const s = new Semantics(
     grammar,
     optSuperSemantics !== undefined
@@ -519,7 +529,12 @@ Semantics.createSemantics = function (grammar, optSuperSemantics) {
       throw new TypeError('cannot apply Semantics to ' + matchResult.toString());
     }
 
-    const cst = matchResult._cst;
+    let cst = matchResult._cst;
+    if (cst.grammar._v18Cst) {
+      const {grammar: cstGrammar} = cst;
+      cst = toV17Cst(cst);
+      cst.grammar = cstGrammar;
+    }
     if (cst.grammar !== grammar) {
       throw new Error(
         "Cannot use a MatchResult from grammar '" +

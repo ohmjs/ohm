@@ -1,6 +1,6 @@
 import test from 'ava';
 import {grammar as v17Grammar} from '../src/main.js';
-import {grammar} from '../src/v18.js';
+import {grammar, grammars} from '../src/v18.js';
 
 const range = node => [node.source.startIdx, node.source.endIdx];
 
@@ -270,13 +270,7 @@ test('v18 grammar accepts alternatives consistent under v17 and v18 arity', t =>
   t.notThrows(() => grammar('G { Start = &"a" "a" | ~"b" "c" }'));
 });
 
-// The current forward-compatibility layer reconstructs v18 nodes from the v17
-// CST and does not yet fully apply v18 arity rules. Keep these cases as
-// expected failures until the interpreter builds the v18 CST natively.
-// Remove `.failing` only after confirming that every assertion in the test
-// passes, since `test.failing` accepts any thrown error as the expected failure.
-
-test.failing('v18 CST: adjacent empty repetitions stay separate', t => {
+test('v18 CST: adjacent empty repetitions stay separate', t => {
   const listsRoot = getCst('G { Start = "a"* "b"* }', '');
   t.is(listsRoot.children.length, 2);
   t.true(listsRoot.children[0].isList());
@@ -306,7 +300,7 @@ test.failing('v18 CST: adjacent empty repetitions stay separate', t => {
   t.is(optListRoot.children[1].children.length, 0);
 });
 
-test.failing('v18 CST: nested repetitions and optionals keep their node kinds', t => {
+test('v18 CST: nested repetitions and optionals keep their node kinds', t => {
   const listRoot = getCst('G { Start = ("ab"* "c")+ }', 'cababc');
   t.is(listRoot.children.length, 1);
   const outerList = listRoot.children[0];
@@ -349,11 +343,151 @@ test.failing('v18 CST: nested repetitions and optionals keep their node kinds', 
   t.true(rowWithFullOpt.children[1].isTerminal());
 });
 
-test.failing('v18 grammar accepts alternatives using v18 tree arity', t => {
+test('v18 grammar accepts alternatives using v18 tree arity', t => {
   // An iteration or optional counts as one child in v18, regardless of how
-  // many children its inner expression has. The interpreter still evaluates
-  // iterations with v17 arity (one binding per column), so these grammars
-  // must also be v17-consistent until it builds list nodes natively.
+  // many children its inner expression has.
   t.notThrows(() => grammar('G { Start = ("a" "b")* | "c" }'));
   t.notThrows(() => grammar('G { Start = ("a" "b")? | "c" }'));
+});
+
+test('v18 grammar matches alternatives that are only consistent under v18 arity', t => {
+  const g = grammar('G { Start = X "z"\n X = "c" | ("a" "b")* }');
+
+  const cRoot = g.match('cz').getCstRoot();
+  t.deepEqual(
+    cRoot.children.map(c => c.ctorName),
+    ['X', '_terminal']
+  );
+  const [cX] = cRoot.children;
+  t.is(cX.children.length, 1);
+  t.true(cX.children[0].isTerminal());
+
+  const zX = g.match('z').getCstRoot().children[0];
+  t.is(zX.children.length, 1);
+  t.true(zX.children[0].isList());
+  t.is(zX.children[0].children.length, 0);
+  t.deepEqual(range(zX.children[0]), [0, 0]);
+
+  t.true(g.match('ababz').succeeded());
+  const abX = g.match('ababz').getCstRoot().children[0];
+  t.is(abX.children.length, 1);
+  const abList = abX.children[0];
+  t.true(abList.isList());
+  t.deepEqual(range(abList), [0, 4]);
+  t.deepEqual(
+    abList.collect((a, b) => a.sourceString + b.sourceString),
+    ['ab', 'ab']
+  );
+
+  // A v18-only rule can be used inside another iteration.
+  const nested = grammar('G { Start = X+\n X = ("a" "b")+ | "c" }');
+  t.true(nested.match('cabc').succeeded());
+  const list = nested.match('cabc').getCstRoot().children[0];
+  t.deepEqual(
+    list.children.map(x => x.sourceString),
+    ['c', 'ab', 'c']
+  );
+});
+
+test('v18 CST: built-in list rules', t => {
+  const root = getCst('G { Start = ListOf<letter, ","> }', 'a,b,c');
+  const listOf = root.children[0];
+  t.is(listOf.ctorName, 'ListOf');
+  const nonempty = listOf.children[0];
+  t.is(nonempty.ctorName, 'NonemptyListOf');
+  t.is(nonempty.children.length, 2);
+  const [first, rest] = nonempty.children;
+  t.is(first.sourceString, 'a');
+  t.true(rest.isList());
+  t.deepEqual(range(rest), [1, 5]);
+  t.deepEqual(
+    rest.collect((sep, elem) => [sep.sourceString, elem.sourceString]),
+    [
+      [',', 'b'],
+      [',', 'c'],
+    ]
+  );
+
+  const empty = getCst('G { Start = ListOf<letter, ","> }', '').children[0];
+  t.is(empty.children[0].ctorName, 'EmptyListOf');
+});
+
+// Serializes a CST (through the v17 semantics API) so that the results for
+// v17 and v18 grammars can be compared.
+function shapeOperation(g) {
+  return g.createSemantics().addOperation('shape', {
+    _nonterminal(...children) {
+      return [this.ctorName, this.source.startIdx, children.map(c => c.shape())];
+    },
+    _iter(...children) {
+      return [
+        this.isOptional() ? '_opt' : '_iter',
+        this.source.startIdx,
+        this.source.endIdx,
+        children.map(c => c.shape()),
+      ];
+    },
+    _terminal() {
+      return [this.sourceString, this.source.startIdx];
+    },
+  });
+}
+
+const semanticsCases = [
+  ['G { Start = ("a" "b")* "c"? }', ['', 'ab', 'ababc', 'c']],
+  ['G { Start = ("ab"* "c")+ }', ['cababc', 'c']],
+  ['G { Start = (("a" "b")? "c")+ }', ['cabc', 'abc']],
+  ['G { Start = "a"* "b"* }', ['', 'aab', 'bb']],
+  ['G { Start = ListOf<Pair, ",">\n Pair = letter ":" digit? }', ['', 'a:1, b: , c:2']],
+  ['G { Start = letter+ ~"x" }', ['abc']],
+];
+
+test('semantics on v18 grammars see the same CST as on v17 grammars', t => {
+  for (const [source, inputs] of semanticsCases) {
+    const v17 = v17Grammar(source);
+    const v18 = grammar(source);
+    const v17Shape = shapeOperation(v17);
+    const v18Shape = shapeOperation(v18);
+    for (const input of inputs) {
+      const v17Match = v17.match(input);
+      const v18Match = v18.match(input);
+      t.true(v17Match.succeeded(), `${source} / ${JSON.stringify(input)}`);
+      t.true(v18Match.succeeded(), `${source} / ${JSON.stringify(input)}`);
+      t.deepEqual(
+        v18Shape(v18Match).shape(),
+        v17Shape(v17Match).shape(),
+        `${source} / ${JSON.stringify(input)}`
+      );
+    }
+  }
+});
+
+test('built-in semantics work on v18 grammars', t => {
+  const g = grammar('G { Start = ListOf<letter, ","> }');
+  const s = g.createSemantics().addOperation('letters', {
+    Start(list) {
+      return list.asIteration().children.map(c => c.sourceString);
+    },
+  });
+  t.deepEqual(s(g.match('a,b,c')).letters(), ['a', 'b', 'c']);
+  t.deepEqual(s(g.match('')).letters(), []);
+});
+
+test('semantics are rejected for grammars only valid under v18 arity', t => {
+  const g = grammar('G { Start = ("a" "b")* | "c" }');
+  t.throws(() => g.createSemantics(), {
+    message: /only valid under v18 arity rules[\s\S]*inconsistent arity/,
+  });
+
+  const sub = grammars(`
+    G { Start = ("a" "b")* | "c" }
+    H <: G { Other = "x" }
+  `).H;
+  t.throws(() => sub.createSemantics(), {message: /only valid under v18 arity rules/});
+});
+
+test('tracing works on v18 grammars', t => {
+  const g = grammar('G { Start = "c" | ("a" "b")* }');
+  t.true(g.trace('abab').succeeded);
+  t.true(g.trace('c').succeeded);
 });

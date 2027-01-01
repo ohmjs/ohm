@@ -106,6 +106,14 @@ export class Node {
   isOptional() {
     return false;
   }
+
+  isList() {
+    return false;
+  }
+
+  isSeq() {
+    return false;
+  }
 }
 
 // Terminals
@@ -171,5 +179,64 @@ export class IterationNode extends Node {
 
   isOptional() {
     return this.optional;
+  }
+}
+
+// v18 nodes
+//
+// Grammars built through `ohm-js/v18` produce these in place of
+// IterationNodes. An iteration or optional always produces a single node,
+// whatever the arity of its operand. When the operand has an arity other than
+// 1, each match of it is wrapped in a SeqNode.
+//
+// As with IterationNode, `childOffsets` are relative to the start of the
+// closest enclosing NonterminalNode, not to the node itself.
+
+export class ListNode extends Node {
+  // `v17Arity` is the arity of the iterated expression under v17 rules. It's
+  // used to convert the node to v17-style IterationNodes (see `toV17Cst`).
+  constructor(children, childOffsets, matchLength, v17Arity) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+    this.v17Arity = v17Arity;
+  }
+
+  get ctorName() {
+    return '_list';
+  }
+
+  isList() {
+    return true;
+  }
+}
+
+export class OptNode extends ListNode {
+  get ctorName() {
+    return '_opt';
+  }
+
+  isList() {
+    return false;
+  }
+
+  isOptional() {
+    return true;
+  }
+}
+
+export class SeqNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+
+  get ctorName() {
+    return '_seq';
+  }
+
+  isSeq() {
+    return true;
   }
 }
