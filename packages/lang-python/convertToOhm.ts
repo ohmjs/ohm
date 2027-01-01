@@ -159,7 +159,7 @@ const simpleArity: Operation<number> = createOperation('simpleArity', {
     return 1;
   },
   Pred_lookahead(ctx, _, base) {
-    return 1;
+    return 0; // Lookahead doesn't bind anything in v18.
   },
   Pred(ctx, child) {
     return simpleArity(child);
