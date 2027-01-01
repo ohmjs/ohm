@@ -19,8 +19,8 @@ function namespaceHas(ns, name) {
 // `tree`, which is the concrete syntax tree of a user-written grammar.
 // The grammar will be assigned into `namespace` under the name of the grammar
 // as specified in the source.
-export function buildGrammar(match, namespace, optOhmGrammarForTesting, options) {
-  const builder = new Builder(options);
+export function buildGrammar(match, namespace, optOhmGrammarForTesting, {v18 = false} = {}) {
+  const builder = new Builder();
   let decl;
   let currentRuleName;
   let currentRuleFormals;
@@ -37,7 +37,7 @@ export function buildGrammar(match, namespace, optOhmGrammarForTesting, options)
       decl = builder.newGrammar(grammarName);
       s.child(0) && s.child(0).visit();
       rules.children.map(c => c.visit());
-      const g = decl.build();
+      const g = decl.build({v18});
       g.source = this.source.trimmed();
       if (namespaceHas(namespace, grammarName)) {
         throw errors.duplicateGrammarDeclaration(g, namespace);

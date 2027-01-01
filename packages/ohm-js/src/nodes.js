@@ -106,6 +106,14 @@ export class Node {
   isOptional() {
     return false;
   }
+
+  isList() {
+    return false;
+  }
+
+  isSeq() {
+    return false;
+  }
 }
 
 // Terminals
@@ -151,7 +159,7 @@ export class NonterminalNode extends Node {
   }
 }
 
-// Iterations
+// Iterations (v17 only)
 
 export class IterationNode extends Node {
   constructor(children, childOffsets, matchLength, isOptional) {
@@ -171,5 +179,51 @@ export class IterationNode extends Node {
 
   isOptional() {
     return this.optional;
+  }
+}
+
+// Lists, optionals, and sequences (v18 only)
+//
+// As with IterationNode, `childOffsets` are relative to the start of the closest enclosing
+// nonterminal, not to the start of the node itself.
+
+class GroupNode extends Node {
+  constructor(children, childOffsets, matchLength) {
+    super(matchLength);
+    this.children = children;
+    this.childOffsets = childOffsets;
+  }
+}
+
+// The result of a `*` or `+` expression.
+export class ListNode extends GroupNode {
+  get ctorName() {
+    return '_list';
+  }
+
+  isList() {
+    return true;
+  }
+}
+
+// The result of a `?` expression. Has either zero children or one.
+export class OptNode extends GroupNode {
+  get ctorName() {
+    return '_opt';
+  }
+
+  isOptional() {
+    return true;
+  }
+}
+
+// A single match of the body of a `*`, `+`, or `?`, when the body's arity is not 1.
+export class SeqNode extends GroupNode {
+  get ctorName() {
+    return '_seq';
+  }
+
+  isSeq() {
+    return true;
   }
 }

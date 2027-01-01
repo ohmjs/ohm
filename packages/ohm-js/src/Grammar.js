@@ -27,7 +27,7 @@ let ohmGrammar;
 let buildGrammar;
 
 export class Grammar {
-  constructor(name, superGrammar, rules, optDefaultStartRule) {
+  constructor(name, superGrammar, rules, optDefaultStartRule, {v18 = false} = {}) {
     this.name = name;
     this.superGrammar = superGrammar;
     this.rules = rules;
@@ -43,6 +43,9 @@ export class Grammar {
       }
       this.defaultStartRule = optDefaultStartRule;
     }
+    // Whether this grammar uses the v18 rules for arity, and produces v18 CST nodes. This applies
+    // to everything matched via this grammar, including rules inherited from a supergrammar.
+    this.isV18 = v18;
     this._matchStateInitializer = undefined;
     this.supportsIncrementalParsing = true;
   }
@@ -65,6 +68,7 @@ export class Grammar {
     if (
       g == null ||
       this.name !== g.name ||
+      this.isV18 !== g.isV18 ||
       this.defaultStartRule !== g.defaultStartRule ||
       !(this.superGrammar === g.superGrammar || this.superGrammar.equals(g.superGrammar))
     ) {
@@ -97,11 +101,19 @@ export class Grammar {
   }
 
   createSemantics() {
+    this._assertSupportsSemantics();
     return Semantics.createSemantics(this);
   }
 
   extendSemantics(superSemantics) {
+    this._assertSupportsSemantics();
     return Semantics.createSemantics(this, superSemantics._getSemantics());
+  }
+
+  _assertSupportsSemantics() {
+    if (this.isV18) {
+      throw errors.semanticsNotSupportedInV18(this);
+    }
   }
 
   // Check that every key in `actionDict` corresponds to a semantic action, and that it maps to
@@ -156,7 +168,7 @@ export class Grammar {
     // This is considered to have arity 0, i.e. `((...args) => {}).length` is 0.
     return SPECIAL_ACTION_NAMES.includes(actionName)
       ? 0
-      : this.rules[actionName].body.getArity();
+      : this.rules[actionName].body.getArity(this.isV18);
   }
 
   _inheritsFrom(grammar) {
@@ -175,6 +187,10 @@ export class Grammar {
     // Include the grammar source if it is available.
     if (this.source) {
       metaInfo.source = this.source.contents;
+    }
+
+    if (this.isV18) {
+      metaInfo.v18 = true;
     }
 
     let startRule = null;

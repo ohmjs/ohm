@@ -143,16 +143,25 @@ export function duplicateParameterNames(ruleName, duplicates, source) {
   );
 }
 
+// Use of semantics with a v18 grammar
+
+export function semanticsNotSupportedInV18(grammar) {
+  return createError(
+    `Semantics are not supported yet for v18 grammars (grammar '${grammar.name}'). ` +
+      'Use `getCstRoot()` to traverse the CST directly.'
+  );
+}
+
 // Invalid parameter expression
 
-export function invalidParameter(ruleName, expr) {
+export function invalidParameter(ruleName, expr, arity) {
   return createError(
     'Invalid parameter to rule ' +
       ruleName +
       ': ' +
       expr +
       ' has arity ' +
-      expr.getArity() +
+      arity +
       ', but parameter expressions must have arity 1',
     expr.source
   );

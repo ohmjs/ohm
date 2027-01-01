@@ -292,8 +292,8 @@ export class MatchState {
   }
 
   // Evaluate `expr` and return `true` if it succeeded, `false` otherwise. On success, `bindings`
-  // will have `expr.getArity()` more elements than before, and the input stream's position may
-  // have increased. On failure, `bindings` and position will be unchanged.
+  // will have `expr.getArity(this.grammar.isV18)` more elements than before, and the input
+  // stream's position may have increased. On failure, `bindings` and position will be unchanged.
   eval(expr) {
     const {inputStream} = this;
     const origNumBindings = this._bindings.length;

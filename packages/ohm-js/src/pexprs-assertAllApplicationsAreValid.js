@@ -114,8 +114,9 @@ pexprs.Apply.prototype._assertAllApplicationsAreValid = function (
   // allowed (and expected) to be a syntactic rule, even if we're in a lexical context.
   this.args.forEach(arg => {
     arg._assertAllApplicationsAreValid(ruleName, grammar, isBuiltInApplySyntactic);
-    if (arg.getArity() !== 1) {
-      throw errors.invalidParameter(this.ruleName, arg);
+    const arity = arg.getArity(grammar.isV18);
+    if (arity !== 1) {
+      throw errors.invalidParameter(this.ruleName, arg, arity);
     }
   });
 };

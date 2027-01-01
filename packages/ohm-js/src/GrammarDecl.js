@@ -98,7 +98,8 @@ export class GrammarDecl {
       this.name,
       this.ensureSuperGrammar(),
       this.rules,
-      this.defaultStartRule
+      this.defaultStartRule,
+      {v18}
     );
     // Initialize internal props that are inherited from the super grammar.
     grammar._matchStateInitializer = grammar.superGrammar._matchStateInitializer;
@@ -111,7 +112,17 @@ export class GrammarDecl {
     // the part of the source that caused it.
     const grammarErrors = [];
     let grammarHasInvalidApplications = false;
-    Object.keys(grammar.rules).forEach(ruleName => {
+    const ruleNames = Object.keys(grammar.rules);
+    const {superGrammar} = grammar;
+    if (superGrammar.isV18 !== v18 && !superGrammar.isBuiltIn()) {
+      // The inherited rules were checked using different arity rules, so check them again.
+      for (const ruleName in superGrammar.rules) {
+        if (!ruleNames.includes(ruleName) && !superGrammar.rules[ruleName].primitive) {
+          ruleNames.push(ruleName);
+        }
+      }
+    }
+    ruleNames.forEach(ruleName => {
       const {body} = grammar.rules[ruleName];
       try {
         body.assertChoicesHaveUniformArity(ruleName, v18);

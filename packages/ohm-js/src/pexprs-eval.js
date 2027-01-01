@@ -1,7 +1,14 @@
 import {Trace} from './Trace.js';
 import * as common from './common.js';
 import * as errors from './errors.js';
-import {IterationNode, NonterminalNode, TerminalNode} from './nodes.js';
+import {
+  IterationNode,
+  ListNode,
+  NonterminalNode,
+  OptNode,
+  SeqNode,
+  TerminalNode,
+} from './nodes.js';
 import * as pexprs from './pexprs-main.js';
 import {MAX_CODE_POINT} from './InputStream.js';
 
@@ -17,7 +24,8 @@ import {MAX_CODE_POINT} from './InputStream.js';
 
   The contract of this method is as follows:
   * When the return value is `true`,
-    - the state object will have `expr.getArity()` more bindings than it did before the call.
+    - the state object will have `expr.getArity(state.grammar.isV18)` more bindings than it did
+      before the call.
   * When the return value is `false`,
     - the state object may have more bindings than it did before the call, and
     - its input stream's position may be anywhere.
@@ -114,9 +122,59 @@ pexprs.Seq.prototype.eval = function (state) {
 };
 
 pexprs.Iter.prototype.eval = function (state) {
+  return state.grammar.isV18 ? evalIterV18(this, state) : evalIterV17(this, state);
+};
+
+// Pushes a single binding: an OptNode for `?`, or a ListNode for `*` and `+`. If the inner
+// expression doesn't have arity 1, each match is represented by a SeqNode.
+function evalIterV18(iterExpr, state) {
   const {inputStream} = state;
   const origPos = inputStream.pos;
-  const arity = this.getArity();
+  const origNumBindings = state.numBindings();
+  const children = [];
+  const childOffsets = [];
+
+  let prevPos = origPos;
+  while (children.length < iterExpr.maxNumMatches && state.eval(iterExpr.expr)) {
+    if (inputStream.pos === prevPos) {
+      throw errors.kleeneExprHasNullableOperand(iterExpr, state._applicationStack);
+    }
+    prevPos = inputStream.pos;
+    const row = state._bindings.splice(origNumBindings);
+    const rowOffsets = state._bindingOffsets.splice(origNumBindings);
+    if (row.length === 1) {
+      children.push(row[0]);
+      childOffsets.push(rowOffsets[0]);
+    } else {
+      // `row` can't be empty: an expression with arity 0 never consumes any input.
+      children.push(new SeqNode(row, rowOffsets, spanLength(row, rowOffsets)));
+      childOffsets.push(rowOffsets[0]);
+    }
+  }
+  if (children.length < iterExpr.minNumMatches) {
+    return false;
+  }
+
+  const isEmpty = children.length === 0;
+  const NodeCtor = iterExpr instanceof pexprs.Opt ? OptNode : ListNode;
+  state._bindings.push(
+    new NodeCtor(children, childOffsets, isEmpty ? 0 : spanLength(children, childOffsets))
+  );
+  state._bindingOffsets.push(isEmpty ? state.posToOffset(origPos) : childOffsets[0]);
+  return true;
+}
+
+// Returns the distance from the start of the first node to the end of the last one.
+function spanLength(nodes, offsets) {
+  const last = nodes.length - 1;
+  return offsets[last] + nodes[last].matchLength - offsets[0];
+}
+
+// Pushes one IterationNode for each binding of the inner expression.
+function evalIterV17(iterExpr, state) {
+  const {inputStream} = state;
+  const origPos = inputStream.pos;
+  const arity = iterExpr.getArity();
   const cols = [];
   const colOffsets = [];
   while (cols.length < arity) {
@@ -127,9 +185,9 @@ pexprs.Iter.prototype.eval = function (state) {
   let numMatches = 0;
   let prevPos = origPos;
   let idx;
-  while (numMatches < this.maxNumMatches && state.eval(this.expr)) {
+  while (numMatches < iterExpr.maxNumMatches && state.eval(iterExpr.expr)) {
     if (inputStream.pos === prevPos) {
-      throw errors.kleeneExprHasNullableOperand(this, state._applicationStack);
+      throw errors.kleeneExprHasNullableOperand(iterExpr, state._applicationStack);
     }
     prevPos = inputStream.pos;
     numMatches++;
@@ -143,7 +201,7 @@ pexprs.Iter.prototype.eval = function (state) {
       colOffsets[idx].push(rowOffsets[idx]);
     }
   }
-  if (numMatches < this.minNumMatches) {
+  if (numMatches < iterExpr.minNumMatches) {
     return false;
   }
   let offset = state.posToOffset(origPos);
@@ -157,7 +215,7 @@ pexprs.Iter.prototype.eval = function (state) {
     offset = colOffsets[0][0];
     matchLength = endOffset - offset;
   }
-  const isOptional = this instanceof pexprs.Opt;
+  const isOptional = iterExpr instanceof pexprs.Opt;
   for (idx = 0; idx < cols.length; idx++) {
     state._bindings.push(
       new IterationNode(cols[idx], colOffsets[idx], matchLength, isOptional)
@@ -165,7 +223,7 @@ pexprs.Iter.prototype.eval = function (state) {
     state._bindingOffsets.push(offset);
   }
   return true;
-};
+}
 
 pexprs.Not.prototype.eval = function (state) {
   /*
@@ -196,8 +254,12 @@ pexprs.Not.prototype.eval = function (state) {
 pexprs.Lookahead.prototype.eval = function (state) {
   const {inputStream} = state;
   const origPos = inputStream.pos;
+  const origNumBindings = state.numBindings();
   if (state.eval(this.expr)) {
     inputStream.pos = origPos;
+    if (state.grammar.isV18) {
+      state.truncateBindings(origNumBindings);
+    }
     return true;
   } else {
     return false;
@@ -335,7 +397,7 @@ pexprs.Apply.prototype.evalOnce = function (expr, state) {
   const origPos = inputStream.pos;
 
   if (state.eval(expr)) {
-    const arity = expr.getArity();
+    const arity = expr.getArity(state.grammar.isV18);
     const bindings = state._bindings.splice(state._bindings.length - arity, arity);
     const offsets = state._bindingOffsets.splice(state._bindingOffsets.length - arity, arity);
     const matchLength = inputStream.pos - origPos;

@@ -268,8 +268,13 @@ export function buildGrammars(
 
       case 'Pred_not':
         return new pexprs.Not(visit(node.children[1])).withSource(interval(node));
-      case 'Pred_lookahead':
-        return new pexprs.Lookahead(visit(node.children[1])).withSource(interval(node));
+      case 'Pred_lookahead': {
+        const lookahead: any = new pexprs.Lookahead(visit(node.children[1]));
+        // In v18, lookahead has arity 0. But for now, keep accepting grammars that rely on it
+        // having the same arity as its operand, e.g. `"," | &"}"`. Some bundled grammars do.
+        lookahead.getArity = (v18?: boolean) => lookahead.expr.getArity(v18);
+        return lookahead.withSource(interval(node));
+      }
 
       case 'Lex_lex':
         return new pexprs.Lex(visit(node.children[1])).withSource(interval(node));

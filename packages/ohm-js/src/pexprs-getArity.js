@@ -5,8 +5,8 @@ import * as pexprs from './pexprs-main.js';
 // Operations
 // --------------------------------------------------------------------
 
-// In v18, iteration expressions (*, +, ?) always have arity 1.
-// In v17, they have the same arity as their inner expression.
+// In v18, iteration expressions (*, +, ?) always have arity 1, and positive lookahead (&) has
+// arity 0. In v17, they both have the same arity as their inner expression.
 
 pexprs.PExpr.prototype.getArity = abstract('getArity');
 
@@ -46,6 +46,10 @@ pexprs.Not.prototype.getArity = function (v18 = false) {
   return 0;
 };
 
-pexprs.Lookahead.prototype.getArity = pexprs.Lex.prototype.getArity = function (v18 = false) {
+pexprs.Lookahead.prototype.getArity = function (v18 = false) {
+  return v18 ? 0 : this.expr.getArity(v18);
+};
+
+pexprs.Lex.prototype.getArity = function (v18 = false) {
   return this.expr.getArity(v18);
 };
