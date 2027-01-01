@@ -94,11 +94,16 @@ export class GrammarDecl {
 
   // Creates a Grammar instance, and if it passes the sanity checks, returns it.
   build({v18 = false} = {}) {
+    const superGrammar = this.ensureSuperGrammar();
+    if (superGrammar && !superGrammar.isBuiltIn() && !!superGrammar.v18 !== !!v18) {
+      throw new Error('Cannot extend a grammar with a different Ohm version');
+    }
     const grammar = new Grammar(
       this.name,
-      this.ensureSuperGrammar(),
+      superGrammar,
       this.rules,
-      this.defaultStartRule
+      this.defaultStartRule,
+      v18
     );
     // Initialize internal props that are inherited from the super grammar.
     grammar._matchStateInitializer = grammar.superGrammar._matchStateInitializer;

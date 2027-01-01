@@ -28,6 +28,33 @@ function initBuiltInSemantics(builtInRules) {
       _iter: actions.self,
     }
   );
+
+  const v18Actions = {
+    empty() {
+      return this.iteration();
+    },
+    nonEmpty(first, rest) {
+      const elements = [first];
+      for (const row of rest.children) {
+        elements.push(row.isSeq() ? row.children[1] : row);
+      }
+      return this.iteration(elements);
+    },
+    self(..._children) {
+      return this;
+    },
+  };
+  Semantics.V18BuiltInSemantics = Semantics.createSemantics(
+    builtInRules,
+    null,
+    true
+  ).addOperation('asIteration', {
+    emptyListOf: v18Actions.empty,
+    nonemptyListOf: v18Actions.nonEmpty,
+    EmptyListOf: v18Actions.empty,
+    NonemptyListOf: v18Actions.nonEmpty,
+    _iter: v18Actions.self,
+  });
 }
 
 function initPrototypeParser(grammar) {

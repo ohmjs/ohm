@@ -8,7 +8,7 @@ import * as pexprs from './pexprs.js';
 // Private stuff
 // --------------------------------------------------------------------
 
-const SPECIAL_ACTION_NAMES = ['_iter', '_terminal', '_nonterminal', '_default'];
+const SPECIAL_ACTION_NAMES = ['_iter', '_seq', '_terminal', '_nonterminal', '_default'];
 
 function getSortedRuleValues(grammar) {
   return Object.keys(grammar.rules)
@@ -27,10 +27,11 @@ let ohmGrammar;
 let buildGrammar;
 
 export class Grammar {
-  constructor(name, superGrammar, rules, optDefaultStartRule) {
+  constructor(name, superGrammar, rules, optDefaultStartRule, optV18 = false) {
     this.name = name;
     this.superGrammar = superGrammar;
     this.rules = rules;
+    this.v18 = !!optV18;
     if (optDefaultStartRule) {
       if (!(optDefaultStartRule in rules)) {
         throw new Error(
@@ -65,6 +66,7 @@ export class Grammar {
     if (
       g == null ||
       this.name !== g.name ||
+      this.v18 !== g.v18 ||
       this.defaultStartRule !== g.defaultStartRule ||
       !(this.superGrammar === g.superGrammar || this.superGrammar.equals(g.superGrammar))
     ) {
@@ -106,12 +108,15 @@ export class Grammar {
 
   // Check that every key in `actionDict` corresponds to a semantic action, and that it maps to
   // a function of the correct arity. If not, throw an exception.
-  _checkTopDownActionDict(what, name, actionDict) {
+  _checkTopDownActionDict(what, name, actionDict, v18 = this.v18) {
     const problems = [];
+    const specialActions = v18
+      ? SPECIAL_ACTION_NAMES
+      : SPECIAL_ACTION_NAMES.filter(actionName => actionName !== '_seq');
 
     for (const k in actionDict) {
       const v = actionDict[k];
-      const isSpecialAction = SPECIAL_ACTION_NAMES.includes(k);
+      const isSpecialAction = specialActions.includes(k);
 
       if (!isSpecialAction && !(k in this.rules)) {
         problems.push(`'${k}' is not a valid semantic action for '${this.name}'`);
@@ -122,10 +127,10 @@ export class Grammar {
         continue;
       }
       const actual = v.length;
-      const expected = this._topDownActionArity(k);
+      const expected = this._topDownActionArity(k, v18);
       if (actual !== expected) {
         let details;
-        if (k === '_iter' || k === '_nonterminal') {
+        if (k === '_iter' || k === '_seq' || k === '_nonterminal') {
           details =
             `it should use a rest parameter, e.g. \`${k}(...children) {}\`. ` +
             'NOTE: this is new in Ohm v16 — see https://ohmjs.org/d/ati for details.';
@@ -150,13 +155,14 @@ export class Grammar {
 
   // Return the expected arity for a semantic action named `actionName`, which
   // is either a rule name or a special action name like '_nonterminal'.
-  _topDownActionArity(actionName) {
+  _topDownActionArity(actionName, v18 = this.v18) {
     // All special actions have an expected arity of 0, though all but _terminal
     // are expected to use the rest parameter syntax (e.g. `_iter(...children)`).
     // This is considered to have arity 0, i.e. `((...args) => {}).length` is 0.
-    return SPECIAL_ACTION_NAMES.includes(actionName)
-      ? 0
-      : this.rules[actionName].body.getArity();
+    const isSpecialAction = v18
+      ? SPECIAL_ACTION_NAMES.includes(actionName)
+      : SPECIAL_ACTION_NAMES.filter(name => name !== '_seq').includes(actionName);
+    return isSpecialAction ? 0 : this.rules[actionName].body.getArity(v18);
   }
 
   _inheritsFrom(grammar) {
